@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把工程同步到纯 ASCII 构建目录，供本机 MinGW 工具链编译（MinGW windres/ld 不能处理中文路径）。
 # 只用于本机开发环境；源码真身仍在原目录，产物构建后复制回 release/。
-# 采用增量覆盖（不做整目录删除），可重复执行。
+# 除 dist/ 外采用增量覆盖；dist/ 每次先清空再整体同步，避免 Vite 旧哈希资源残留被打进安装包。
 # 用法：bash scripts/sync-build.sh
 set -euo pipefail
 
@@ -11,6 +11,8 @@ DST="/d/cpa-build"
 mkdir -p "$DST/dist" "$DST/src-tauri" "$DST/tests/fixtures" "$DST/worker/ocr/src" "$DST/worker/ocr/protocol" "$DST/worker/ocr/packaging"
 
 if [ -d "$SRC/dist" ]; then
+  rm -rf "$DST/dist"
+  mkdir -p "$DST/dist"
   cp -r "$SRC/dist/." "$DST/dist/"
 fi
 cp -r "$SRC/src-tauri/." "$DST/src-tauri/"

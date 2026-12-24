@@ -72,6 +72,37 @@ describe('CatalogPage（题库目录）', () => {
     expect(value.setMaterialId).toHaveBeenCalledWith('m2');
   });
 
+  it('新建资料输入时即时预览，「建」按钮随输入启用/禁用', async () => {
+    callMock.mockReset();
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    await userEvent.click((await screen.findAllByTitle('在此平台下新建资料'))[0]);
+    const input = await screen.findByLabelText('新资料名称');
+    const btn = screen.getByRole('button', { name: '建' });
+    expect(btn).toBeDisabled();
+    expect(screen.getByText('输入资料名后按 Enter 或点「建」创建')).toBeInTheDocument();
+    await userEvent.type(input, '只做好题');
+    expect(btn).toBeEnabled();
+    expect(screen.getByText(/将新建资料：/)).toBeInTheDocument();
+    expect(screen.getByText('斯尔 / 会计 / 只做好题')).toBeInTheDocument();
+    expect(callMock).not.toHaveBeenCalledWith('create_material', expect.anything());
+  });
+
+  it('输入资料名后按 Enter 也能创建资料', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'create_material') return { id: 'm3' } as never;
+      return null as never;
+    });
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    await userEvent.click((await screen.findAllByTitle('在此平台下新建资料'))[0]);
+    const input = await screen.findByLabelText('新资料名称');
+    await userEvent.type(input, '只做好题{Enter}');
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('create_material', expect.objectContaining({ platformId: 'p1', name: '只做好题' })));
+    expect(value.setMaterialId).toHaveBeenCalledWith('m3');
+  });
+
   it('后端校验错误通过 toast 提示', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {

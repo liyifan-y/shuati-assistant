@@ -109,7 +109,14 @@ export default function CatalogPage() {
   const commitAddMaterial = async (platformId: string) => {
     const subjectId = newMaterialSubject || allSubjects[0]?.id || '';
     const name = newMaterialName.trim();
-    if (!name || !subjectId) return;
+    if (!subjectId) {
+      toast('请先选择科目', 'error');
+      return;
+    }
+    if (!name) {
+      toast('请先填写资料名称', 'error');
+      return;
+    }
     const ok = await run(async () => {
       const m = await call('create_material', { platformId, subjectId, name });
       setMaterialId(m.id);
@@ -170,6 +177,9 @@ export default function CatalogPage() {
   const platformIds = tree?.platforms.map((p) => p.id) ?? [];
   const subjectIds = allSubjects.map((s) => s.id);
   const materialCount = tree ? tree.platforms.reduce((n, p) => n + p.subjects.reduce((k, s) => k + s.materials.length, 0), 0) : 0;
+  const newMaterialNameTrimmed = newMaterialName.trim();
+  const newMaterialSubjectName =
+    (allSubjects.find((s) => s.id === (newMaterialSubject || allSubjects[0]?.id)) ?? allSubjects[0])?.name ?? '';
 
   return (
     <div className="page">
@@ -273,34 +283,57 @@ export default function CatalogPage() {
                     </div>
 
                     {expanded && addingMaterialFor === p.id && (
-                      <div className="tree-subject row" style={{ paddingRight: 4 }}>
-                        <select
-                          className="select input-sm"
-                          value={newMaterialSubject || allSubjects[0]?.id || ''}
-                          onChange={(e) => setNewMaterialSubject(e.target.value)}
-                          aria-label="科目"
-                        >
-                          {allSubjects.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          className="input input-sm grow"
-                          placeholder="资料名，如 打好基础"
-                          value={newMaterialName}
-                          autoFocus
-                          onChange={(e) => setNewMaterialName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void commitAddMaterial(p.id);
-                            if (e.key === 'Escape') setAddingMaterialFor(null);
-                          }}
-                          aria-label="新资料名称"
-                        />
-                        <button type="button" className="btn btn-sm btn-primary" onClick={() => void commitAddMaterial(p.id)}>
-                          建
-                        </button>
+                      <div className="tree-add-wrap">
+                        <div className="tree-add-material">
+                          <select
+                            className="select input-sm"
+                            value={newMaterialSubject || allSubjects[0]?.id || ''}
+                            onChange={(e) => setNewMaterialSubject(e.target.value)}
+                            aria-label="科目"
+                            title="选择科目"
+                          >
+                            {allSubjects.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className="input input-sm"
+                            placeholder="资料名"
+                            title="资料名，如 打好基础"
+                            value={newMaterialName}
+                            autoFocus
+                            onChange={(e) => setNewMaterialName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void commitAddMaterial(p.id);
+                              if (e.key === 'Escape') setAddingMaterialFor(null);
+                            }}
+                            aria-label="新资料名称"
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={newMaterialNameTrimmed.length === 0}
+                            title={newMaterialNameTrimmed.length === 0 ? '请先输入资料名' : '创建资料'}
+                            onClick={() => void commitAddMaterial(p.id)}
+                          >
+                            建
+                          </button>
+                        </div>
+                        <div className="tree-add-hint" role="status" aria-live="polite">
+                          {newMaterialNameTrimmed ? (
+                            <>
+                              将新建资料：
+                              <strong>
+                                {p.name} / {newMaterialSubjectName} / {newMaterialNameTrimmed}
+                              </strong>
+                              ，按 Enter 或点「建」确认
+                            </>
+                          ) : (
+                            '输入资料名后按 Enter 或点「建」创建'
+                          )}
+                        </div>
                       </div>
                     )}
 

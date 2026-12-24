@@ -546,7 +546,7 @@ h4 {
 /* ---------- catalog ---------- */
 .catalog-layout {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -615,6 +615,48 @@ h4 {
 
 .tree-subject {
   padding-left: 16px;
+}
+
+/* 平台下「新建资料」行：科目下拉自适应、名称输入框占满剩余宽度（避免被 width:100% 的下拉挤成 0 宽） */
+.tree-add-wrap {
+  padding: 2px 4px 6px 16px;
+}
+
+.tree-add-material {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-add-material .select {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 76px;
+  max-width: 42%;
+}
+
+.tree-add-material .input {
+  width: auto;
+  flex: 1 1 72px;
+  min-width: 72px;
+}
+
+.tree-add-material .btn {
+  flex: 0 0 auto;
+}
+
+/* 输入时即时反馈：预览将新建的资料，空名称时「建」按钮禁用 */
+.tree-add-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.tree-add-hint strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .tree-material {
