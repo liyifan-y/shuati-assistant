@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { call } from '../src/shared/api';
+import { sampleTree } from './helpers';
+
+vi.mock('../src/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/shared/api')>();
+  return { ...actual, call: vi.fn() };
+});
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }));
+
+import App from '../src/app/App';
+
+const callMock = vi.mocked(call);
+
+const stats = {
+  totalQuestions: 12,
+  confirmedQuestions: 8,
+  totalAttempts: 30,
+  uniqueAnswered: 6,
+  correctRate: 0.8,
+  wrongActive: 2,
+  chapters: [
+    {
+      chapterId: 'ch1',
+      chapterTitle: '第一章 会计概述',
+      materialName: '打好基础',
+      subjectName: '会计',
+      questionCount: 12,
+      confirmedCount: 8,
+      answeredCount: 8,
+      correctCount: 6,
+      correctRate: 0.75,
+      wrongCount: 2,
+    },
+  ],
+  topWrongChapters: [
+    {
+      chapterId: 'ch1',
+      chapterTitle: '第一章 会计概述',
+      materialName: '打好基础',
+      subjectName: '会计',
+      questionCount: 12,
+      confirmedCount: 8,
+      answeredCount: 8,
+      correctCount: 6,
+      correctRate: 0.75,
+      wrongCount: 2,
+    },
+  ],
+};
+
+describe('App 应用壳', () => {
+  it('启动后加载目录树并展示六个导航入口', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'get_catalogue_tree') return sampleTree() as never;
+      if (name === 'list_sessions') return [] as never;
+      if (name === 'get_stats') return stats as never;
+      return null as never;
+    });
+    render(<App />);
+    expect(screen.getByText('本地刷题')).toBeInTheDocument();
+    for (const label of ['题库', 'AI 解析', '校对台', '刷题', '统计', '设置']) {
+      expect(screen.getByRole('button', { name: new RegExp(label) })).toBeInTheDocument();
+    }
+    await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
+    expect(callMock).toHaveBeenCalledWith('get_catalogue_tree');
+  });
+
+  it('可在导航间切换：刷题 → 统计 → 设置', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'get_catalogue_tree') return sampleTree() as never;
+      if (name === 'list_sessions') return [] as never;
+      if (name === 'get_stats') return stats as never;
+      if (name === 'get_settings')
+        return {
+          defaultProvider: 'volcengine',
+          providers: [
+            {
+              provider: 'volcengine',
+              label: '火山方舟（豆包）',
+              baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+              model: 'doubao-seed-2-2-turbo-261215',
+              apiKeyConfigured: false,
+              visionCapable: true,
+            },
+          ],
+          temperature: 0.1,
+          timeoutSecs: 120,
+          thinking: 'disabled',
+          overlapPages: 1,
+          maxRetries: 2,
+          defaultMode: 'practice',
+          defaultPracticeCount: 20,
+          ocrConfidenceThreshold: 0.8,
+          ocrMaxConcurrent: 1,
+          ocrDpi: 150,
+          backupDir: null,
+          autoBackupOnStart: true,
+          dataRoot: 'D:/data/cpa-study',
+          pricePerMillionPromptYuan: 0.8,
+          pricePerMillionCompletionYuan: 2.0,
+          visionEnabled: true,
+          ocrWorkerPath: null,
+          appVersion: '0.1.0',
+        } as never;
+      if (name === 'get_app_info')
+        return {
+          dataRoot: 'D:/data/cpa-study',
+          dbPath: 'D:/data/cpa-study/cpa-study.db',
+          sourcesDir: 'D:/data/cpa-study/sources',
+          backupDir: 'D:/data/cpa-study/backups',
+          appVersion: '0.1.0',
+          platform: 'windows-x86_64',
+          ocrWorkerAvailable: true,
+        } as never;
+      if (name === 'list_backups') return [] as never;
+      return null as never;
+    });
+    render(<App />);
+
+    await userEvent.click(screen.getByRole('button', { name: /刷题/ }));
+    expect(await screen.findByText('开始练习')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /统计/ }));
+    expect(await screen.findByText('总体正确率（30 次作答）')).toBeInTheDocument();
+    expect(screen.getByText('80%')).toBeInTheDocument();
+    expect(screen.getAllByText('第一章 会计概述').length).toBeGreaterThan(0);
+
+    await userEvent.click(screen.getByRole('button', { name: /设置/ }));
+    expect(await screen.findByText('模型服务与 API Key')).toBeInTheDocument();
+    expect(screen.getByText('D:/data/cpa-study/cpa-study.db')).toBeInTheDocument();
+  });
+});

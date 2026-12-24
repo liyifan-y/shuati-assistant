@@ -1,0 +1,10 @@
+# 统一换行；二进制 fixture / 产物文件禁止任何换行转换
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.exe binary
+*.dll binary
+*.zip binary

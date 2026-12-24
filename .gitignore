@@ -1,0 +1,34 @@
+# dependencies / build outputs
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+worker/ocr/build/
+worker/ocr/packaging/dist/
+*.log
+
+# local runtime data & secrets — never commit
+.env
+.env.*
+*.key
+secrets/
+data/
+*.pdf
+!tests/fixtures/**/*.pdf
+!docs/**/*.pdf
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# build/packaging artifacts (not committed)
+worker/ocr/packaging/build/
+release/

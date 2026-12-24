@@ -1,0 +1,158 @@
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import type { CatalogueTree, ChapterNode, MaterialNode, SourceDocumentDto } from '../shared/contracts/domain';
+import { call, errorMessage } from '../shared/api';
+
+export type ViewKey = 'catalog' | 'parse' | 'review' | 'practice' | 'stats' | 'settings';
+
+export interface Toast {
+  id: number;
+  kind: 'info' | 'success' | 'error';
+  message: string;
+}
+
+export interface AppContextValue {
+  view: ViewKey;
+  setView: (v: ViewKey) => void;
+  chapterId: string | null;
+  setChapterId: (id: string | null) => void;
+  materialId: string | null;
+  setMaterialId: (id: string | null) => void;
+  tree: CatalogueTree | null;
+  treeError: string | null;
+  reloadTree: () => Promise<void>;
+  toasts: Toast[];
+  toast: (message: string, kind?: Toast['kind']) => void;
+  dismissToast: (id: number) => void;
+  findChapter: (id: string | null) => { chapter: ChapterNode; material: MaterialNode } | null;
+  findMaterial: (id: string | null) => MaterialNode | null;
+  findSource: (id: string | null) => SourceDocumentDto | null;
+}
+
+export const AppContext = createContext<AppContextValue | null>(null);
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp 必须在 AppContext.Provider 内使用');
+  return ctx;
+}
+
+export function findChapterInTree(tree: CatalogueTree | null, id: string | null): { chapter: ChapterNode; material: MaterialNode } | null {
+  if (!tree || !id) return null;
+  for (const p of tree.platforms) {
+    for (const s of p.subjects) {
+      for (const m of s.materials) {
+        const ch = m.chapters.find((c) => c.id === id);
+        if (ch) return { chapter: ch, material: m };
+      }
+    }
+  }
+  return null;
+}
+
+export function findMaterialInTree(tree: CatalogueTree | null, id: string | null): MaterialNode | null {
+  if (!tree || !id) return null;
+  for (const p of tree.platforms) {
+    for (const s of p.subjects) {
+      for (const m of s.materials) {
+        if (m.id === id) return m;
+      }
+    }
+  }
+  return null;
+}
+
+export function allMaterials(tree: CatalogueTree | null): { platformName: string; subjectName: string; material: MaterialNode }[] {
+  if (!tree) return [];
+  const out: { platformName: string; subjectName: string; material: MaterialNode }[] = [];
+  for (const p of tree.platforms) {
+    for (const s of p.subjects) {
+      for (const m of s.materials) out.push({ platformName: p.name, subjectName: s.name, material: m });
+    }
+  }
+  return out;
+}
+
+/** 供各页面复用的树加载 + 轻提示 hook 逻辑（组合在 App 内） */
+export function useAppState(): AppContextValue {
+  const [view, setView] = useState<ViewKey>('catalog');
+  const [chapterId, setChapterId] = useState<string | null>(null);
+  const [materialId, setMaterialId] = useState<string | null>(null);
+  const [tree, setTree] = useState<CatalogueTree | null>(null);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const toast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev.slice(-3), { id, kind, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, kind === 'error' ? 6000 : 3000);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const reloadTree = useCallback(async () => {
+    try {
+      const t = await call('get_catalogue_tree');
+      setTree(t);
+      setTreeError(null);
+    } catch (e) {
+      setTreeError(errorMessage(e));
+    }
+  }, []);
+
+  const findChapter = useCallback((id: string | null) => findChapterInTree(tree, id), [tree]);
+  const findMaterial = useCallback((id: string | null) => findMaterialInTree(tree, id), [tree]);
+  const findSource = useCallback(
+    (id: string | null): SourceDocumentDto | null => {
+      if (!tree || !id) return null;
+      for (const p of tree.platforms) {
+        for (const s of p.subjects) {
+          for (const m of s.materials) {
+            const src = m.sources.find((x) => x.id === id);
+            if (src) return src;
+          }
+        }
+      }
+      return null;
+    },
+    [tree],
+  );
+
+  // reloadTree 初始加载由 App 的 useEffect 调用
+  return useMemo(
+    () => ({
+      view,
+      setView,
+      chapterId,
+      setChapterId,
+      materialId,
+      setMaterialId,
+      tree,
+      treeError,
+      reloadTree,
+      toasts,
+      toast,
+      dismissToast,
+      findChapter,
+      findMaterial,
+      findSource,
+    }),
+    [view, chapterId, materialId, tree, treeError, reloadTree, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
+  );
+}
+
+export function ToastHost({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }): ReactNode {
+  if (toasts.length === 0) return null;
+  return (
+    <div className="toast-host" role="status" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast toast-${t.kind}`} onClick={() => dismiss(t.id)} title="点击关闭">
+          {t.message}
+        </div>
+      ))}
+    </div>
+  );
+}
