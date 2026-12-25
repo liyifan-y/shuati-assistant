@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import type { CatalogueTree, ChapterNode, MaterialNode, SourceDocumentDto } from '../shared/contracts/domain';
 import { call, errorMessage } from '../shared/api';
 
-export type ViewKey = 'catalog' | 'parse' | 'review' | 'practice' | 'stats' | 'settings';
+export type ViewKey = 'catalog' | 'editor' | 'practice' | 'stats' | 'settings';
 
 export interface Toast {
   id: number;

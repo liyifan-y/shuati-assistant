@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { PlatformNode, SubjectNode } from '../../shared/contracts/domain';
-import ImportPanel from '../import/ImportPanel';
+import UploadPanel from '../import/UploadPanel';
 
 type EditState = { kind: 'platform' | 'subject' | 'chapter'; id: string; value: string } | null;
 
@@ -24,7 +24,6 @@ export default function CatalogPage() {
   const [addingName, setAddingName] = useState('');
   const [addingChapterFor, setAddingChapterFor] = useState<string | null>(null);
   const [newChapterTitle, setNewChapterTitle] = useState('');
-  const [manageOpen, setManageOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // 首次加载时默认展开有章节的平台
@@ -114,7 +113,7 @@ export default function CatalogPage() {
       setNewChapterTitle('');
       setExpandedPlatforms((prev) => new Set(prev).add(platformId));
       await reloadTree();
-      toast('章节已创建，请在右侧导入该章 PDF', 'success');
+      toast('章节已创建，请在右侧上传该章题目与答案 PDF', 'success');
     } catch (e) {
       toast(errorMessage(e), 'error');
     } finally {
@@ -148,7 +147,7 @@ export default function CatalogPage() {
     }
   };
   const deleteChapter = async (chapterIdToDelete: string, title: string, belongsMaterialId: string, materialChapterCount: number) => {
-    if (!window.confirm(`删除章节「${title}」？该章节的 PDF、解析任务、题目与作答记录将一并删除，且不可恢复。`)) return;
+    if (!window.confirm(`删除章节「${title}」？该章节的题目、作答记录、错题与上传记录将一并删除（已入库题目的 PDF 若只属于本章也会清理），且不可恢复。`)) return;
     const ok = await run(() => call('delete_chapter', { id: chapterIdToDelete }), '章节已删除');
     if (ok) {
       if (chapterId === chapterIdToDelete) setChapterId(null);
@@ -184,7 +183,7 @@ export default function CatalogPage() {
       <div className="page-head">
         <div>
           <div className="page-title">题库</div>
-          <div className="page-sub">平台 → 科目 → 章节。在科目下新建章节，导入题目册 PDF 并预检后即可进入 AI 解析。</div>
+          <div className="page-sub">平台 → 科目 → 章节。在科目下新建章节，在右侧上传该章题目与答案 PDF，由助手解析入库后即可刷题。</div>
         </div>
         <div className="row">
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setAdding('subject'); setAddingName(''); }}>
@@ -353,7 +352,7 @@ export default function CatalogPage() {
                                       ，按 Enter 或点「建」创建
                                     </>
                                   ) : (
-                                    '输入章节名后按 Enter 或点「建」创建；创建后在右侧导入该章 PDF'
+                                    '输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案 PDF'
                                   )}
                                 </div>
                               </div>
@@ -381,11 +380,8 @@ export default function CatalogPage() {
                                 </span>
                                 {chapterId === ch.id && (
                                   <span className="row-actions">
-                                    <button type="button" className="icon-btn" title="去 AI 解析这一章" onClick={() => setView('parse')}>
-                                      解析
-                                    </button>
-                                    <button type="button" className="icon-btn" title="去校对台" onClick={() => setView('review')}>
-                                      校对
+                                    <button type="button" className="icon-btn" title="去改题（编辑答案与解析）" onClick={() => setView('editor')}>
+                                      改题
                                     </button>
                                     <button type="button" className="icon-btn" title="去刷这一章" onClick={() => setView('practice')}>
                                       刷题
@@ -411,56 +407,10 @@ export default function CatalogPage() {
             </div>
           )}
 
-          <div className="divider" />
-          <div className="collapse-head" onClick={() => setManageOpen((v) => !v)} role="button" tabIndex={0}>
-            <span>管理平台与科目</span>
-            <span className="small">{manageOpen ? '收起 ▴' : '展开 ▾'}</span>
-          </div>
-          {manageOpen && tree && (
-            <div className="mt-8">
-              <div className="small muted mb-8">平台（全部）</div>
-              {tree.platforms.map((p) => (
-                <div key={p.id} className="row" style={{ marginBottom: 4 }}>
-                  <span className="grow tree-label">{p.name}</span>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing({ kind: 'platform', id: p.id, value: p.name })}>
-                    改名
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void moveInList('platform', platformIds, p.id, -1)}>
-                    ↑
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void moveInList('platform', platformIds, p.id, 1)}>
-                    ↓
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void deletePlatform(p)}>
-                    删除
-                  </button>
-                </div>
-              ))}
-              <div className="small muted mb-8 mt-12">科目（全部平台共用同一套科目）</div>
-              {allSubjects.map((s) => (
-                <div key={s.id} className="row" style={{ marginBottom: 4 }}>
-                  <span className="grow tree-label">{s.name}</span>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing({ kind: 'subject', id: s.id, value: s.name })}>
-                    改名
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void moveInList('subject', subjectIds, s.id, -1)}>
-                    ↑
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void moveInList('subject', subjectIds, s.id, 1)}>
-                    ↓
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void deleteSubject(s)}>
-                    删除
-                  </button>
-                </div>
-              ))}
-              {editing && (editing.kind === 'platform' || editing.kind === 'subject') && <div className="banner banner-info mt-8">{editorInput}</div>}
-            </div>
-          )}
         </div>
 
         <div>
-          <ImportPanel />
+          <UploadPanel />
         </div>
       </div>
     </div>

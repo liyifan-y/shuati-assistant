@@ -84,6 +84,55 @@ pub fn get_question(ctx: &AppCtx, question_id: &str) -> AppResult<QuestionDto> {
     ctx.with_db(|conn| question_repo::require_question(conn, question_id))
 }
 
+/// 改题模块：针对单道题编辑答案与解析。
+/// - 单选题：必须且只能选 1 个选项；多选题：至少 2 个选项，且都在题目选项内。
+/// - 计算分析题/综合题：没有选项答案，直接编辑「参考答案 / 解析」文本（不能为空）。
+/// - 保持题目当前状态（已确认题仍可直接刷题），只提升 revision。
+pub fn update_question_answer(
+    ctx: &AppCtx,
+    question_id: &str,
+    correct_keys: Vec<String>,
+    explanation: Option<String>,
+) -> AppResult<QuestionDto> {
+    ctx.with_db(|conn| {
+        let q = question_repo::require_question(conn, question_id)?;
+        let keys = normalize_keys(&correct_keys);
+        let expl = explanation.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        if q.kind.is_choice() {
+            let option_keys: Vec<String> = q.options.iter().map(|o| o.key.trim().to_uppercase()).collect();
+            if keys.is_empty() {
+                return Err(AppError::validation("请至少选择 1 个正确答案"));
+            }
+            for k in &keys {
+                if !option_keys.contains(k) {
+                    return Err(AppError::validation(format!("答案 {k} 不在该题选项中")));
+                }
+            }
+            match q.kind {
+                QuestionKind::SingleChoice if keys.len() != 1 => {
+                    return Err(AppError::validation("单选题只能有 1 个正确答案"));
+                }
+                QuestionKind::MultipleChoice if keys.len() < 2 => {
+                    return Err(AppError::validation("多选题至少需要 2 个正确答案"));
+                }
+                _ => {}
+            }
+        } else if q.kind.is_subjective() {
+            if !keys.is_empty() {
+                return Err(AppError::validation("计算分析题/综合题没有选项答案，请直接编辑参考答案与解析"));
+            }
+            if expl.is_none() {
+                return Err(AppError::validation("参考答案/解析不能为空"));
+            }
+        } else {
+            return Err(AppError::validation("该题类型不支持编辑答案"));
+        }
+        question_repo::update_answer_and_explanation(conn, question_id, &keys, expl.as_deref())?;
+        recompute_chapter_warnings(conn, &q.chapter_id)?;
+        question_repo::require_question(conn, question_id)
+    })
+}
+
 pub fn list_review_questions(ctx: &AppCtx, chapter_id: &str, filter: Option<ReviewFilter>) -> AppResult<Vec<QuestionDto>> {
     let kind = match filter {
         None => ReviewFilterKind::All,

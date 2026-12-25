@@ -10,6 +10,7 @@ import type {
   ChapterDto,
   ChapterRangeInput,
   GradeResult,
+  InboxUploadDto,
   JobSnapshot,
   MaterialDto,
   MergePatch,
@@ -39,6 +40,7 @@ import type {
   SessionAttemptDto,
   SessionDto,
   SettingsPatch,
+  SheetItemDto,
   SourceDocumentDto,
   SourceRef,
   SourceRole,
@@ -75,6 +77,14 @@ export interface CommandMap {
   delete_source: { args: { sourceId: string }; result: null };
   list_sources: { args: { materialId: string }; result: SourceDocumentDto[] };
 
+  // ---- 上传收件箱（题库页按章节上传题目/答案 PDF，助手解析入库） ----
+  submit_inbox_upload: {
+    args: { chapterId: string; questionPath: string; answerPath?: string | null; note?: string | null };
+    result: InboxUploadDto;
+  };
+  list_inbox_uploads: { args: { chapterId?: string | null }; result: InboxUploadDto[] };
+  delete_inbox_upload: { args: { id: string }; result: null };
+
   // ---- PDF 访问 ----
   read_source_base64: { args: { sourceId: string }; result: string };
   get_page_texts: { args: { sourceId: string; pageStart: number; pageEnd: number }; result: PageText[] };
@@ -92,6 +102,7 @@ export interface CommandMap {
   // ---- 校对 ----
   list_review_questions: { args: { chapterId: string; filter: ReviewFilterValue | null }; result: QuestionDto[] };
   get_question: { args: { questionId: string }; result: QuestionDto };
+  update_question_answer: { args: { questionId: string; correctKeys: string[]; explanation: string | null }; result: QuestionDto };
   save_question_draft: { args: { questionId: string; patch: QuestionPatch }; result: QuestionDto };
   confirm_question: { args: { questionId: string }; result: QuestionDto };
   flag_question: { args: { questionId: string }; result: QuestionDto };
@@ -119,7 +130,11 @@ export interface CommandMap {
   // ---- 练习 ----
   start_practice: { args: { filter: PracticeFilter; mode: PracticeMode; targetCount: number | null }; result: SessionDto };
   get_next_question: { args: { sessionId: string }; result: QuestionDto | null };
-  submit_answer: { args: { sessionId: string; questionId: string; selectedKeys: string[] }; result: GradeResult };
+  submit_answer: {
+    args: { sessionId: string; questionId: string; selectedKeys: string[]; selfCorrect?: boolean | null; userAnswer?: string | null };
+    result: GradeResult;
+  };
+  get_session_sheet: { args: { sessionId: string }; result: SheetItemDto[] };
   resume_practice: { args: { sessionId: string }; result: SessionDto };
   abandon_practice: { args: { sessionId: string }; result: SessionDto };
   set_question_tag: { args: { questionId: string; tag: QuestionTag; enabled: boolean }; result: null };
@@ -180,6 +195,9 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'save_chapter_ranges',
   'delete_source',
   'list_sources',
+  'submit_inbox_upload',
+  'list_inbox_uploads',
+  'delete_inbox_upload',
   'read_source_base64',
   'get_page_texts',
   'get_parse_defaults',
@@ -192,6 +210,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'list_parse_blocks',
   'list_review_questions',
   'get_question',
+  'update_question_answer',
   'save_question_draft',
   'confirm_question',
   'flag_question',
@@ -207,6 +226,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'start_practice',
   'get_next_question',
   'submit_answer',
+  'get_session_sheet',
   'resume_practice',
   'abandon_practice',
   'set_question_tag',
@@ -237,4 +257,4 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'restore_backup',
 ];
 
-export const ALL_QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'unsupported'];
+export const ALL_QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported'];

@@ -3,6 +3,7 @@ pub mod backup_service;
 pub mod chunk_service;
 pub mod cost_service;
 pub mod import_service;
+pub mod inbox_service;
 pub mod ocr_service;
 pub mod parse_service;
 pub mod pdf_service;

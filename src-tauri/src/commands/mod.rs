@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod catalog;
 pub mod import;
+pub mod inbox;
 pub mod ocr;
 pub mod parse;
 pub mod pdf;

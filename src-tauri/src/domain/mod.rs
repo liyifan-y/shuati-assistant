@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod inbox;
 pub mod ocr;
 pub mod parse;
 pub mod practice;
@@ -6,6 +7,7 @@ pub mod question;
 pub mod settings;
 
 pub use catalog::*;
+pub use inbox::*;
 pub use ocr::*;
 pub use parse::*;
 pub use practice::*;

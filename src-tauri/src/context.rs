@@ -20,6 +20,7 @@ pub struct DataPaths {
     pub data_root: PathBuf,
     pub db_path: PathBuf,
     pub sources_dir: PathBuf,
+    pub inbox_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub temp_dir: PathBuf,
@@ -31,6 +32,7 @@ impl DataPaths {
         Self {
             db_path: root.join("cpa-study.db"),
             sources_dir: root.join("sources"),
+            inbox_dir: root.join("inbox"),
             cache_dir: root.join("cache"),
             backups_dir: root.join("backups"),
             temp_dir: root.join("tmp"),
@@ -38,7 +40,7 @@ impl DataPaths {
         }
     }
     pub fn ensure_dirs(&self) -> AppResult<()> {
-        for d in [&self.data_root, &self.sources_dir, &self.cache_dir, &self.backups_dir, &self.temp_dir] {
+        for d in [&self.data_root, &self.sources_dir, &self.inbox_dir, &self.cache_dir, &self.backups_dir, &self.temp_dir] {
             std::fs::create_dir_all(d).map_err(|_| AppError::io("无法创建数据目录，请检查磁盘权限或路径"))?;
         }
         Ok(())

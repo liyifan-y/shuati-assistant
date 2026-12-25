@@ -14,6 +14,17 @@ pub fn get_question(state: Ctx<'_>, question_id: String) -> AppResult<QuestionDt
 }
 
 #[tauri::command]
+pub fn update_question_answer(
+    state: Ctx<'_>,
+    question_id: String,
+    correct_keys: Vec<String>,
+    explanation: Option<String>,
+) -> AppResult<QuestionDto> {
+    let _ = crate::services::backup_service::auto_backup(&state, "before_edit_answer");
+    review_service::update_question_answer(&state, &question_id, correct_keys, explanation)
+}
+
+#[tauri::command]
 pub fn save_question_draft(state: Ctx<'_>, question_id: String, patch: QuestionPatch) -> AppResult<QuestionDto> {
     review_service::save_question_draft(&state, &question_id, patch)
 }

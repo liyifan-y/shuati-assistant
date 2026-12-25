@@ -329,6 +329,9 @@ pub fn change_data_root(ctx: &AppCtx, new_root: &str, move_existing: bool) -> Ap
         if old_paths.sources_dir.exists() {
             copy_dir_all(&old_paths.sources_dir, &new_paths.sources_dir)?;
         }
+        if old_paths.inbox_dir.exists() {
+            copy_dir_all(&old_paths.inbox_dir, &new_paths.inbox_dir)?;
+        }
         // 校验可打开后切换
         let check = crate::db::open_db(&new_paths.db_path)?;
         drop(check);

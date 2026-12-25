@@ -7,6 +7,8 @@ use crate::error::{AppError, AppResult};
 pub enum QuestionKind {
     SingleChoice,
     MultipleChoice,
+    Calculation,
+    Comprehensive,
     Unsupported,
 }
 
@@ -15,6 +17,8 @@ impl QuestionKind {
         match self {
             QuestionKind::SingleChoice => "single_choice",
             QuestionKind::MultipleChoice => "multiple_choice",
+            QuestionKind::Calculation => "calculation",
+            QuestionKind::Comprehensive => "comprehensive",
             QuestionKind::Unsupported => "unsupported",
         }
     }
@@ -22,9 +26,19 @@ impl QuestionKind {
         match s {
             "single_choice" => Some(Self::SingleChoice),
             "multiple_choice" => Some(Self::MultipleChoice),
+            "calculation" => Some(Self::Calculation),
+            "comprehensive" => Some(Self::Comprehensive),
             "unsupported" => Some(Self::Unsupported),
             _ => None,
         }
+    }
+    /// 客观选择题（可自动判分）
+    pub fn is_choice(&self) -> bool {
+        matches!(self, QuestionKind::SingleChoice | QuestionKind::MultipleChoice)
+    }
+    /// 主观题（计算分析题/综合题，查看参考答案后自评）
+    pub fn is_subjective(&self) -> bool {
+        matches!(self, QuestionKind::Calculation | QuestionKind::Comprehensive)
     }
 }
 
@@ -612,7 +626,7 @@ pub fn parse_ai_block_response(raw: &str) -> Result<Vec<AiQuestion>, (WarningCod
         if q.stem.trim().is_empty() {
             return Err((WarningCode::SchemaInvalid, format!("第 {} 题（题号 {}）缺少题干", idx + 1, q.display_no)));
         }
-        if q.kind != QuestionKind::Unsupported {
+        if q.kind.is_choice() {
             for o in &q.options {
                 if o.key.trim().is_empty() {
                     return Err((WarningCode::SchemaInvalid, format!("题号 {} 存在缺少标识的选项", q.display_no)));
@@ -681,7 +695,7 @@ pub fn derive_content_warnings(q: &QuestionDto) -> Vec<WarningCode> {
     }
     let option_keys: Vec<String> = q.options.iter().map(|o| o.key.trim().to_uppercase()).collect();
     let correct = normalize_keys(&q.correct_keys);
-    if q.kind != QuestionKind::Unsupported {
+    if q.kind.is_choice() {
         if q.options.is_empty() {
             add(WarningCode::MissingOption);
         } else if q.kind == QuestionKind::SingleChoice && q.options.len() != 4 {
@@ -736,7 +750,7 @@ pub fn combine_warnings(existing: &[WarningCode], derived: &[WarningCode], rules
 
 /// 客观题判分：单选唯一正确选项；多选集合完全一致。None = 不可自动判分。
 pub fn grade_choice(kind: QuestionKind, correct_keys: &[String], selected_keys: &[String]) -> Option<bool> {
-    if kind == QuestionKind::Unsupported {
+    if !kind.is_choice() {
         return None;
     }
     let correct = normalize_keys(correct_keys);
@@ -781,7 +795,9 @@ pub fn validate_question_for_save(
         }
         keys.push(k);
     }
-    let _ = kind;
+    if kind.is_subjective() && !options.is_empty() {
+        return Err(AppError::validation("计算分析题/综合题不应包含选项"));
+    }
     Ok(())
 }
 

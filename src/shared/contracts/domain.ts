@@ -4,7 +4,7 @@
  * Rust 侧 src-tauri/src/domain/* 使用 serde(rename_all = "camelCase") 与此一一对应。
  */
 
-export type QuestionKind = 'single_choice' | 'multiple_choice' | 'unsupported';
+export type QuestionKind = 'single_choice' | 'multiple_choice' | 'calculation' | 'comprehensive' | 'unsupported';
 export type ReviewStatus = 'pending' | 'confirmed' | 'flagged';
 export type SourceRole = 'question' | 'answer' | 'mixed';
 export type DocumentType = 'text' | 'scanned' | 'mixed';
@@ -12,11 +12,20 @@ export type QuestionTag = 'important' | 'doubtful' | 'mastered';
 export type WrongStatus = 'none' | 'active' | 'mastered' | 'removed';
 export type WrongAction = 'mastered' | 'remove' | 'keep';
 
-export const QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'unsupported'];
+export const QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported'];
 export const REVIEW_STATUSES: readonly ReviewStatus[] = ['pending', 'confirmed', 'flagged'];
 export const SOURCE_ROLES: readonly SourceRole[] = ['question', 'answer', 'mixed'];
 export const DOCUMENT_TYPES: readonly DocumentType[] = ['text', 'scanned', 'mixed'];
 export const QUESTION_TAGS: readonly QuestionTag[] = ['important', 'doubtful', 'mastered'];
+
+/** 客观选择题（自动判分） */
+export function isChoiceKind(kind: QuestionKind): boolean {
+  return kind === 'single_choice' || kind === 'multiple_choice';
+}
+/** 计算分析题 / 综合题（查看参考答案后自评） */
+export function isSubjectiveKind(kind: QuestionKind): boolean {
+  return kind === 'calculation' || kind === 'comprehensive';
+}
 
 export const WARNING_CODES = [
   'number_gap',
@@ -391,6 +400,8 @@ export interface GradeResult {
   selectedKeys: string[];
   correctKeys: string[];
   explanation: string | null;
+  /** 主观题手写答案（仅本机保存）；选择题为 null */
+  userAnswer: string | null;
   wrongStatus: WrongStatus;
   wrongCount: number;
   /** 重复提交同一题时为 true，不重复计分/计错 */
@@ -401,10 +412,45 @@ export interface GradeResult {
 export interface SessionAttemptDto {
   questionId: string;
   displayNo: string;
+  kind: QuestionKind;
   selectedKeys: string[];
+  userAnswer: string | null;
   isCorrect: boolean;
   questionRevision: number;
   answeredAt: string;
+}
+
+/** 答题卡条目：会话内每题的作答状态（用于回看已答题目） */
+export interface SheetItemDto {
+  index: number;
+  questionId: string;
+  displayNo: string;
+  kind: QuestionKind;
+  answered: boolean;
+  isCorrect: boolean | null;
+  selectedKeys: string[];
+  userAnswer: string | null;
+  questionRevision: number | null;
+  answeredAt: string | null;
+}
+
+/** 题库页按章节上传题目/答案 PDF 的收件箱记录 */
+export interface InboxUploadDto {
+  id: string;
+  chapterId: string;
+  chapterTitle: string;
+  platformName: string;
+  subjectName: string;
+  questionFileName: string;
+  questionStoredPath: string;
+  questionByteSize: number;
+  answerFileName: string | null;
+  answerStoredPath: string | null;
+  answerByteSize: number | null;
+  note: string | null;
+  status: 'pending' | 'done';
+  createdAt: string;
+  processedAt: string | null;
 }
 
 export interface SearchQuery {

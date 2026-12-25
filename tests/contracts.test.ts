@@ -103,6 +103,13 @@ describe('questionDtoSchema', () => {
     expect(safeParseQuestionDto(baseQuestion({ correctKeys: ['A', 'B'] })).ok).toBe(false);
   });
 
+  it('接受计算分析题/综合题（无选项、无选项答案）', () => {
+    for (const kind of ['calculation', 'comprehensive'] as const) {
+      const r = safeParseQuestionDto(baseQuestion({ kind, options: [], correctKeys: [], explanation: '参考答案……' }));
+      expect(r.ok).toBe(true);
+    }
+  });
+
   it('选项为空数组时 schema 通过，但由规则产生 missing_option warning（不静默丢弃）', () => {
     const q = baseQuestion({ options: [], correctKeys: [] });
     expect(safeParseQuestionDto(q).ok).toBe(true);
@@ -146,6 +153,16 @@ describe('deriveQuestionWarnings', () => {
     expect(deriveQuestionWarnings(q)).not.toContain('missing_option');
   });
 
+  it('计算分析题/综合题不产生 missing_option / answer_missing（答案在 explanation 中）', () => {
+    for (const kind of ['calculation', 'comprehensive'] as const) {
+      const q = baseQuestion({ kind, options: [], correctKeys: [], explanation: '参考答案……' });
+      const w = deriveQuestionWarnings(q);
+      expect(w).not.toContain('missing_option');
+      expect(w).not.toContain('answer_missing');
+      expect(w).not.toContain('unsupported_question_type');
+    }
+  });
+
   it('低置信度 → low_confidence', () => {
     expect(deriveQuestionWarnings(baseQuestion({ confidence: 0.4 }))).toContain('low_confidence');
   });
@@ -186,6 +203,8 @@ describe('gradeChoice（CPA 多选全对口径）', () => {
 
   it('主观题不自动判分', () => {
     expect(gradeChoice('unsupported', [], ['A'])).toBeNull();
+    expect(gradeChoice('calculation', [], [])).toBeNull();
+    expect(gradeChoice('comprehensive', [], ['A'])).toBeNull();
   });
 });
 

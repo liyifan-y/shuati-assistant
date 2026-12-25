@@ -1,19 +1,17 @@
 import { useEffect } from 'react';
 import { AppContext, ToastHost, useAppState, type ViewKey } from './AppContext';
 import CatalogPage from '../features/catalog/CatalogPage';
-import ParsePage from '../features/parse/ParsePage';
-import ReviewPage from '../features/review/ReviewPage';
+import QuestionEditPage from '../features/editor/QuestionEditPage';
 import PracticePage from '../features/practice/PracticePage';
 import StatsPage from '../features/practice/StatsPage';
 import SettingsPage from '../features/settings/SettingsPage';
 
 const NAV_ITEMS: { key: ViewKey; label: string; hint: string }[] = [
   { key: 'catalog', label: '题库', hint: '平台 / 科目 / 章节' },
-  { key: 'parse', label: 'AI 解析', hint: '分块拆题与费用进度' },
-  { key: 'review', label: '校对台', hint: '对照原页校对入库' },
-  { key: 'practice', label: '刷题', hint: '章节 / 错题 / 标记' },
+  { key: 'editor', label: '改题', hint: '选题改答案与解析' },
+  { key: 'practice', label: '刷题', hint: '答题卡 / 错题 / 标记' },
   { key: 'stats', label: '统计', hint: '正确率与错题分布' },
-  { key: 'settings', label: '设置', hint: '模型、Key、备份' },
+  { key: 'settings', label: '设置', hint: '刷题默认 · 备份恢复' },
 ];
 
 export default function App() {
@@ -51,7 +49,7 @@ export default function App() {
           </nav>
           <div className="sidebar-foot">
             <div>数据全部保存在本机</div>
-            <div>断网可用（AI 解析除外）</div>
+            <div>离线可用 · 无需 API Key</div>
           </div>
         </aside>
         <main className="main-pane">
@@ -64,8 +62,7 @@ export default function App() {
             </div>
           )}
           {view === 'catalog' && <CatalogPage />}
-          {view === 'parse' && <ParsePage />}
-          {view === 'review' && <ReviewPage />}
+          {view === 'editor' && <QuestionEditPage />}
           {view === 'practice' && <PracticePage />}
           {view === 'stats' && <StatsPage />}
           {view === 'settings' && <SettingsPage />}

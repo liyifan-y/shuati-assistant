@@ -47,7 +47,7 @@ export default function StatsPage() {
       <div className="page-head">
         <div>
           <div className="page-title">统计</div>
-          <div className="page-sub">基于全部历史作答记录（重复提交不重复计入）。正确率按作答次数计算。</div>
+          <div className="page-sub">基于全部历史作答记录（含计算分析题/综合题自评；重复提交不重复计入）。正确率按作答次数计算。</div>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
           {loading ? '刷新中…' : '刷新'}
@@ -65,7 +65,7 @@ export default function StatsPage() {
         </div>
         <div className="stat-card">
           <div className="stat-value">{stats.confirmedQuestions}</div>
-          <div className="stat-label">可练题目（已确认客观题，总题 {stats.totalQuestions}）</div>
+          <div className="stat-label">可练题目（已确认，总题 {stats.totalQuestions}）</div>
         </div>
         <div className="stat-card">
           <div className="stat-value" style={{ color: stats.wrongActive > 0 ? 'var(--danger)' : undefined }}>

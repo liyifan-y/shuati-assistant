@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::question::{QuestionTag, WrongStatus};
+use super::question::{QuestionKind, QuestionTag, WrongStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,6 +104,8 @@ pub struct GradeResult {
     pub is_correct: bool,
     pub selected_keys: Vec<String>,
     pub correct_keys: Vec<String>,
+    /// 主观题考生手写答案（仅本机保存；选择题为 None）
+    pub user_answer: Option<String>,
     pub explanation: Option<String>,
     pub wrong_status: WrongStatus,
     pub wrong_count: i64,
@@ -116,10 +118,30 @@ pub struct GradeResult {
 pub struct SessionAttemptDto {
     pub question_id: String,
     pub display_no: String,
+    pub kind: QuestionKind,
     pub selected_keys: Vec<String>,
+    /// 主观题考生手写的答案（仅本机保存，可选）
+    pub user_answer: Option<String>,
     pub is_correct: bool,
     pub question_revision: i64,
     pub answered_at: String,
+}
+
+/// 答题卡条目：会话中每道题的状态与作答摘要
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetItemDto {
+    /// 会话内顺序（0 开始）
+    pub index: i64,
+    pub question_id: String,
+    pub display_no: String,
+    pub kind: QuestionKind,
+    pub answered: bool,
+    pub is_correct: Option<bool>,
+    pub selected_keys: Vec<String>,
+    pub user_answer: Option<String>,
+    pub question_revision: Option<i64>,
+    pub answered_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

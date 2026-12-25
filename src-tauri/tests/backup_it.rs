@@ -46,8 +46,8 @@ fn build_dataset(root: &std::path::Path) -> (Arc<cpa_study_lib::context::AppCtx>
         let s = practice_service::start_practice(&ctx, filter, PracticeMode::Practice, None).unwrap();
         let q1 = qs.iter().find(|q| q.display_no == "1").unwrap();
         let q2 = qs.iter().find(|q| q.display_no == "2").unwrap();
-        practice_service::submit_answer(&ctx, &s.id, &q1.id, &["A".into()]).unwrap();
-        practice_service::submit_answer(&ctx, &s.id, &q2.id, &["C".into()]).unwrap();
+        practice_service::submit_answer(&ctx, &s.id, &q1.id, &["A".into()], None, None).unwrap();
+        practice_service::submit_answer(&ctx, &s.id, &q2.id, &["C".into()], None, None).unwrap();
         practice_service::set_question_tag(&ctx, &q2.id, QuestionTag::Important, true).unwrap();
         practice_service::set_wrong_reason(&ctx, &q1.id, &["概念".into(), "审题".into()]).unwrap();
         settings_service::update_settings(
@@ -70,7 +70,7 @@ fn backup_contains_db_sources_manifest_and_never_contains_api_key() {
     let info = backup_service::create_backup(&ctx, "manual").unwrap();
     assert!(info.file_name.starts_with("cpa-backup-") && info.file_name.ends_with("-manual.zip"));
     assert!(std::path::Path::new(&info.path).exists());
-    assert_eq!(info.schema_version, 1);
+    assert_eq!(info.schema_version, cpa_study_lib::db::latest_schema_version());
     assert_eq!(info.sha256.len(), 64);
 
     let names = zip_entry_names(std::path::Path::new(&info.path));
@@ -86,7 +86,7 @@ fn backup_contains_db_sources_manifest_and_never_contains_api_key() {
     zip.by_name("manifest.json").unwrap().read_to_string(&mut raw).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(manifest["formatVersion"], 1);
-    assert_eq!(manifest["schemaVersion"], 1);
+    assert_eq!(manifest["schemaVersion"], cpa_study_lib::db::latest_schema_version());
     assert_eq!(manifest["kind"], "manual");
     assert!(manifest["checksums"].get("cpa-study.db").is_some());
     assert!(manifest["checksums"].get(pdf_entries[0].as_str()).is_some());

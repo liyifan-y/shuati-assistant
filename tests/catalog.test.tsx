@@ -42,10 +42,16 @@ describe('CatalogPage（题库目录）', () => {
     expect(value.setMaterialId).toHaveBeenCalledWith('m1');
   });
 
-  it('未选章节时右侧显示空态引导', () => {
+  it('未选章节时右侧仍显示上传对话框，可通过「目标章节」下拉选择章节', async () => {
     callMock.mockReset();
-    renderWithApp(<CatalogPage />, makeAppValue(sampleTree(), { materialId: null, chapterId: null }));
-    expect(screen.getByText('从左侧选择一个章节')).toBeInTheDocument();
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
+    renderWithApp(<CatalogPage />, value);
+    expect(screen.getByText('选择章节并上传 PDF')).toBeInTheDocument();
+    const select = screen.getByLabelText('目标章节');
+    expect(select).toHaveValue('');
+    await userEvent.selectOptions(select, 'ch1');
+    expect(value.setChapterId).toHaveBeenCalledWith('ch1');
+    expect(value.setMaterialId).toHaveBeenCalledWith('m1');
   });
 
   it('科目行有「＋章节」入口：输入时即时预览，「建」按钮随输入启用/禁用', async () => {
@@ -57,7 +63,7 @@ describe('CatalogPage（题库目录）', () => {
     const input = await screen.findByLabelText('新章节名称');
     const btn = screen.getByRole('button', { name: '建' });
     expect(btn).toBeDisabled();
-    expect(screen.getByText('输入章节名后按 Enter 或点「建」创建；创建后在右侧导入该章 PDF')).toBeInTheDocument();
+    expect(screen.getByText('输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案 PDF')).toBeInTheDocument();
     await userEvent.type(input, '第二章 存货');
     expect(btn).toBeEnabled();
     expect(screen.getByText('斯尔 / 会计 / 第二章 存货')).toBeInTheDocument();
@@ -84,7 +90,7 @@ describe('CatalogPage（题库目录）', () => {
     expect(value.setChapterId).toHaveBeenCalledWith('ch2');
     expect(value.setMaterialId).toHaveBeenCalledWith('m2');
     expect(value.reloadTree).toHaveBeenCalled();
-    expect(value.toast).toHaveBeenCalledWith('章节已创建，请在右侧导入该章 PDF', 'success');
+    expect(value.toast).toHaveBeenCalledWith('章节已创建，请在右侧上传该章题目与答案 PDF', 'success');
   });
 
   it('输入章节名后按 Enter 也能创建章节', async () => {

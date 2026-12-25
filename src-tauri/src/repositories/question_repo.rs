@@ -284,6 +284,18 @@ pub fn set_explanation_and_keys(conn: &Connection, id: &str, correct_keys: &[Str
     Ok(())
 }
 
+/// 改题模块：只修改答案与解析，保持题目当前状态（已确认题仍可直接刷题），并提升 revision。
+pub fn update_answer_and_explanation(conn: &Connection, id: &str, correct_keys: &[String], explanation: Option<&str>) -> AppResult<()> {
+    let n = conn.execute(
+        "UPDATE questions SET correct_keys_json = ?1, explanation = ?2, revision = revision + 1, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL",
+        params![to_json(&normalize_keys(correct_keys))?, explanation, now(), id],
+    )?;
+    if n == 0 {
+        return Err(AppError::not_found("题目"));
+    }
+    Ok(())
+}
+
 pub fn soft_delete_question(conn: &Connection, id: &str) -> AppResult<()> {
     let n = conn.execute("UPDATE questions SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL", params![now(), id])?;
     if n == 0 {

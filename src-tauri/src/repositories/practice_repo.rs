@@ -96,24 +96,27 @@ pub struct AttemptRow {
     pub id: String,
     pub question_id: String,
     pub selected_keys: Vec<String>,
+    pub user_answer: Option<String>,
     pub is_correct: bool,
     pub question_revision: i64,
     pub answered_at: String,
 }
 
 /// 插入作答记录；若 (session, question) 已存在返回 Ok(false) 且不修改任何数据（重复提交幂等）。
+#[allow(clippy::too_many_arguments)]
 pub fn insert_attempt(
     conn: &Connection,
     session_id: &str,
     question_id: &str,
     selected_keys: &[String],
+    user_answer: Option<&str>,
     is_correct: bool,
     question_revision: i64,
     answered_at: &str,
 ) -> AppResult<bool> {
     let n = conn.execute(
-        "INSERT OR IGNORE INTO attempts(id, session_id, question_id, selected_keys_json, is_correct, question_revision, answered_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![new_id(), session_id, question_id, serde_json::to_string(selected_keys)?, if is_correct { 1 } else { 0 }, question_revision, answered_at],
+        "INSERT OR IGNORE INTO attempts(id, session_id, question_id, selected_keys_json, user_answer, is_correct, question_revision, answered_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![new_id(), session_id, question_id, serde_json::to_string(selected_keys)?, user_answer, if is_correct { 1 } else { 0 }, question_revision, answered_at],
     )?;
     Ok(n > 0)
 }
@@ -121,7 +124,7 @@ pub fn insert_attempt(
 pub fn get_attempt(conn: &Connection, session_id: &str, question_id: &str) -> AppResult<Option<AttemptRow>> {
     Ok(conn
         .query_row(
-            "SELECT id, question_id, selected_keys_json, is_correct, question_revision, answered_at FROM attempts WHERE session_id = ?1 AND question_id = ?2",
+            "SELECT id, question_id, selected_keys_json, is_correct, question_revision, answered_at, user_answer FROM attempts WHERE session_id = ?1 AND question_id = ?2",
             params![session_id, question_id],
             |r| {
                 let keys_json: String = r.get(2)?;
@@ -132,6 +135,7 @@ pub fn get_attempt(conn: &Connection, session_id: &str, question_id: &str) -> Ap
                     is_correct: r.get::<_, i64>(3)? != 0,
                     question_revision: r.get(4)?,
                     answered_at: r.get(5)?,
+                    user_answer: r.get(6)?,
                 })
             },
         )
@@ -140,20 +144,23 @@ pub fn get_attempt(conn: &Connection, session_id: &str, question_id: &str) -> Ap
 
 pub fn list_attempts(conn: &Connection, session_id: &str) -> AppResult<Vec<SessionAttemptDto>> {
     let mut stmt = conn.prepare(
-        "SELECT a.question_id, COALESCE(q.display_no, '(已删除)'), a.selected_keys_json, a.is_correct, a.question_revision, a.answered_at
+        "SELECT a.question_id, COALESCE(q.display_no, '(已删除)'), COALESCE(q.kind, 'unsupported'), a.selected_keys_json, a.is_correct, a.question_revision, a.answered_at, a.user_answer
          FROM attempts a LEFT JOIN questions q ON q.id = a.question_id
          WHERE a.session_id = ?1 ORDER BY a.answered_at, a.rowid",
     )?;
     let rows = stmt
         .query_map(params![session_id], |r| {
-            let keys_json: String = r.get(2)?;
+            let keys_json: String = r.get(3)?;
+            let kind: String = r.get(2)?;
             Ok(SessionAttemptDto {
                 question_id: r.get(0)?,
                 display_no: r.get(1)?,
+                kind: QuestionKind::parse(&kind).unwrap_or(QuestionKind::Unsupported),
                 selected_keys: serde_json::from_str(&keys_json).unwrap_or_default(),
-                is_correct: r.get::<_, i64>(3)? != 0,
-                question_revision: r.get(4)?,
-                answered_at: r.get(5)?,
+                user_answer: r.get(7)?,
+                is_correct: r.get::<_, i64>(4)? != 0,
+                question_revision: r.get(5)?,
+                answered_at: r.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

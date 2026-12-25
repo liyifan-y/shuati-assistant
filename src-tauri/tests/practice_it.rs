@@ -38,14 +38,14 @@ async fn single_and_multiple_grading_and_duplicate_submit_idempotency() {
     let q1 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
     assert_eq!(q1.display_no, "1");
     // 答错
-    let r1 = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["A".to_string()]).unwrap();
+    let r1 = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["A".to_string()], None, None).unwrap();
     assert!(!r1.is_correct);
     assert!(!r1.duplicate);
     assert_eq!(r1.wrong_status, WrongStatus::Active);
     assert_eq!(r1.wrong_count, 1);
     assert_eq!(r1.correct_keys, vec!["B".to_string()]);
     // 重复提交同一题（改选正确答案）：返回原结果，不重复计分、不重复计错
-    let dup = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["B".to_string()]).unwrap();
+    let dup = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["B".to_string()], None, None).unwrap();
     assert!(dup.duplicate);
     assert!(!dup.is_correct, "重复提交不改变原判分");
     assert_eq!(dup.wrong_count, 1, "重复提交不得让错误次数翻倍");
@@ -54,34 +54,34 @@ async fn single_and_multiple_grading_and_duplicate_submit_idempotency() {
     // 题 2 单选答对
     let q2 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
     assert_eq!(q2.display_no, "2");
-    let r2 = practice_service::submit_answer(&ctx, &session.id, &q2.id, &["c".to_string()]).unwrap();
+    let r2 = practice_service::submit_answer(&ctx, &session.id, &q2.id, &["c".to_string()], None, None).unwrap();
     assert!(r2.is_correct, "小写应按大写归一化");
     assert_eq!(r2.wrong_status, WrongStatus::None);
 
     // 题 3 单选答对
     let q3 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
-    let r3 = practice_service::submit_answer(&ctx, &session.id, &q3.id, &["B".to_string()]).unwrap();
+    let r3 = practice_service::submit_answer(&ctx, &session.id, &q3.id, &["B".to_string()], None, None).unwrap();
     assert!(r3.is_correct);
 
     // 题 4 多选：全对（顺序无关）
     let q4 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
     assert_eq!(q4.kind, QuestionKind::MultipleChoice);
-    let r4 = practice_service::submit_answer(&ctx, &session.id, &q4.id, &["D".into(), "A".into(), "C".into(), "B".into()]).unwrap();
+    let r4 = practice_service::submit_answer(&ctx, &session.id, &q4.id, &["D".into(), "A".into(), "C".into(), "B".into()], None, None).unwrap();
     assert!(r4.is_correct, "多选全对（顺序不同）应得分");
 
     // 题 5 多选：少选 → 不得分
     let q5 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
-    let r5 = practice_service::submit_answer(&ctx, &session.id, &q5.id, &["A".into(), "B".into()]).unwrap();
+    let r5 = practice_service::submit_answer(&ctx, &session.id, &q5.id, &["A".into(), "B".into()], None, None).unwrap();
     assert!(!r5.is_correct, "少选不得分");
     assert_eq!(r5.wrong_status, WrongStatus::Active);
     assert_eq!(r5.wrong_count, 1);
     // 重复提交改全选 → 仍为原判分
-    let dup5 = practice_service::submit_answer(&ctx, &session.id, &q5.id, &["A".into(), "B".into(), "D".into()]).unwrap();
+    let dup5 = practice_service::submit_answer(&ctx, &session.id, &q5.id, &["A".into(), "B".into(), "D".into()], None, None).unwrap();
     assert!(dup5.duplicate && !dup5.is_correct && dup5.wrong_count == 1);
 
     // 题 6 多选：多选（全选 4 个）→ 不得分
     let q6 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
-    let r6 = practice_service::submit_answer(&ctx, &session.id, &q6.id, &["A".into(), "B".into(), "C".into(), "D".into()]).unwrap();
+    let r6 = practice_service::submit_answer(&ctx, &session.id, &q6.id, &["A".into(), "B".into(), "C".into(), "D".into()], None, None).unwrap();
     assert!(!r6.is_correct, "多选不得分");
     assert_eq!(r6.wrong_count, 1);
 
@@ -91,7 +91,7 @@ async fn single_and_multiple_grading_and_duplicate_submit_idempotency() {
     assert_eq!(done.status, SessionStatus::Completed);
     assert_eq!((done.answered_count, done.correct_count, done.total_questions), (6, 3, 6));
     // 完成后不能再提交新题
-    let err = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["B".into()]).unwrap();
+    let err = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["B".into()], None, None).unwrap();
     assert!(err.duplicate, "已答题重复提交仍幂等返回原结果");
 
     // 作答历史完整保留（6 条 attempts），错题 3 条（q1 q5 q6）
@@ -104,7 +104,7 @@ async fn single_and_multiple_grading_and_duplicate_submit_idempotency() {
     // 第二次练习再次答错 q1 → 错误次数累加
     let session2 = practice_service::start_practice(&ctx, filter, PracticeMode::Practice, None).unwrap();
     assert_ne!(session2.id, session.id, "已完成会话不应被复用");
-    let r_again = practice_service::submit_answer(&ctx, &session2.id, &q1.id, &["D".into()]).unwrap();
+    let r_again = practice_service::submit_answer(&ctx, &session2.id, &q1.id, &["D".into()], None, None).unwrap();
     assert!(!r_again.is_correct);
     assert_eq!(r_again.wrong_count, 2);
     let meta = practice_service::get_question_meta(&ctx, &q1.id).unwrap();
@@ -128,10 +128,10 @@ async fn wrong_only_pool_resolution_tags_and_search_and_stats() {
     let filter = PracticeFilter { chapter_id: Some(ch.clone()), ..Default::default() };
     let s = practice_service::start_practice(&ctx, filter.clone(), PracticeMode::Practice, None).unwrap();
     // 答错 q1、q3、q5
-    practice_service::submit_answer(&ctx, &s.id, &q1.id, &["A".into()]).unwrap();
-    practice_service::submit_answer(&ctx, &s.id, &q2.id, &["C".into()]).unwrap();
-    practice_service::submit_answer(&ctx, &s.id, &q3.id, &["D".into()]).unwrap();
-    practice_service::submit_answer(&ctx, &s.id, &q5.id, &["A".into()]).unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &q1.id, &["A".into()], None, None).unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &q2.id, &["C".into()], None, None).unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &q3.id, &["D".into()], None, None).unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &q5.id, &["A".into()], None, None).unwrap();
 
     // 只刷错题：先放弃未完成会话再开新
     practice_service::abandon_practice(&ctx, &s.id).unwrap();
@@ -139,7 +139,7 @@ async fn wrong_only_pool_resolution_tags_and_search_and_stats() {
     assert_eq!(wrong_session.total_questions, 3);
 
     // 重做 q5 答对 → 仍保留在错题集，等待用户决定
-    let r = practice_service::submit_answer(&ctx, &wrong_session.id, &q5.id, &["A".into(), "B".into(), "D".into()]).unwrap();
+    let r = practice_service::submit_answer(&ctx, &wrong_session.id, &q5.id, &["A".into(), "B".into(), "D".into()], None, None).unwrap();
     assert!(r.is_correct);
     assert_eq!(r.wrong_status, WrongStatus::Active, "答对后默认保留错题，由用户选择移出");
     let meta = practice_service::get_question_meta(&ctx, &q5.id).unwrap();
@@ -158,11 +158,11 @@ async fn wrong_only_pool_resolution_tags_and_search_and_stats() {
     practice_service::abandon_practice(&ctx, &wrong_session.id).unwrap();
     let s3 = practice_service::start_practice(&ctx, filter.clone(), PracticeMode::WrongOnly, None).unwrap();
     assert_eq!(s3.total_questions, 2, "q5 已被移出，错题池只剩 q1、q3");
-    let err = practice_service::submit_answer(&ctx, &s3.id, &q5.id, &["A".into(), "B".into(), "D".into()]).unwrap_err();
+    let err = practice_service::submit_answer(&ctx, &s3.id, &q5.id, &["A".into(), "B".into(), "D".into()], None, None).unwrap_err();
     assert_eq!(err.code, "validation_error", "不属于当前练习的题不能提交");
     practice_service::abandon_practice(&ctx, &s3.id).unwrap();
     let s4 = practice_service::start_practice(&ctx, filter.clone(), PracticeMode::Practice, None).unwrap();
-    let r5b = practice_service::submit_answer(&ctx, &s4.id, &q5.id, &["A".into()]).unwrap();
+    let r5b = practice_service::submit_answer(&ctx, &s4.id, &q5.id, &["A".into()], None, None).unwrap();
     assert!(!r5b.is_correct);
     assert_eq!(r5b.wrong_status, WrongStatus::Active, "已移出的错题再次答错应重新激活");
     assert_eq!(r5b.wrong_count, 2);
@@ -304,7 +304,7 @@ async fn resume_unfinished_practice_after_restart_and_unsupported_excluded() {
     let s = practice_service::start_practice(&ctx, filter.clone(), PracticeMode::Practice, None).unwrap();
     assert_eq!(s.total_questions, 6, "主观题不进入练习池");
     let first = practice_service::get_next_question(&ctx, &s.id).unwrap().unwrap();
-    practice_service::submit_answer(&ctx, &s.id, &first.id, &["A".into()]).unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &first.id, &["A".into()], None, None).unwrap();
     drop(ctx);
 
     // 模拟重启
@@ -319,11 +319,11 @@ async fn resume_unfinished_practice_after_restart_and_unsupported_excluded() {
     let s_again = practice_service::start_practice(&ctx2, filter, PracticeMode::Practice, None).unwrap();
     assert_eq!(s_again.id, s.id);
     // 不属于会话的题不能提交
-    let err = practice_service::submit_answer(&ctx2, &s.id, &unsupported.id, &["A".into()]).unwrap_err();
+    let err = practice_service::submit_answer(&ctx2, &s.id, &unsupported.id, &["A".into()], None, None).unwrap_err();
     assert_eq!(err.code, "validation_error");
     // 放弃会话
     let abandoned = practice_service::abandon_practice(&ctx2, &s.id).unwrap();
     assert_eq!(abandoned.status, SessionStatus::Abandoned);
-    let err = practice_service::submit_answer(&ctx2, &s.id, &second.id, &["A".into()]).unwrap_err();
+    let err = practice_service::submit_answer(&ctx2, &s.id, &second.id, &["A".into()], None, None).unwrap_err();
     assert_eq!(err.code, "conflict");
 }

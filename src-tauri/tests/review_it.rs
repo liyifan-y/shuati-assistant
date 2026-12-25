@@ -351,7 +351,7 @@ fn merge_questions_combines_content_and_soft_deletes_other_question() {
     // 此刻 ch1 只剩 merged2（qc 被并入 merged2 已软删？注意：merge 时 qc 是目标、qa 被并入）——跳过对具体题目的依赖，直接验证删除接口
     let result = practice_service::get_next_question(&ctx, &s.id).unwrap();
     if let Some(q) = result {
-        let _ = practice_service::submit_answer(&ctx, &s.id, &q.id, &q.correct_keys).unwrap();
+        let _ = practice_service::submit_answer(&ctx, &s.id, &q.id, &q.correct_keys, None, None).unwrap();
     }
     let target_id = merged2.id.clone();
     review_service::delete_question(&ctx, &target_id).unwrap();

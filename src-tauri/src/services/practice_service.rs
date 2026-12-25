@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::context::AppCtx;
 use crate::domain::*;
 use crate::error::{AppError, AppResult};
-use crate::repositories::practice_repo;
+use crate::repositories::{practice_repo, question_repo};
 
 pub fn start_practice(ctx: &AppCtx, filter: PracticeFilter, mode: PracticeMode, target_count: Option<i64>) -> AppResult<SessionDto> {
     let filter_json = serde_json::to_string(&filter)?;
@@ -22,7 +22,7 @@ pub fn start_practice(ctx: &AppCtx, filter: PracticeFilter, mode: PracticeMode, 
         if pool.is_empty() {
             return Err(AppError::new(
                 "empty_pool",
-                "没有符合条件的题目：请先在「校对台」确认题目入库，或调整章节/标记/错题筛选条件",
+                "没有符合条件的题目：请先在题库页上传并入库该章题目，或调整章节/标记/错题筛选条件",
             ));
         }
         let now = now_utc();
@@ -74,6 +74,35 @@ pub fn list_session_attempts(ctx: &AppCtx, session_id: &str) -> AppResult<Vec<Se
     })
 }
 
+/// 答题卡：按会话题目顺序返回每道题的作答状态与摘要，用于回看已答题目。
+pub fn get_session_sheet(ctx: &AppCtx, session_id: &str) -> AppResult<Vec<SheetItemDto>> {
+    ctx.with_db(|conn| {
+        let session = practice_repo::require_session(conn, session_id)?;
+        let mut out = Vec::with_capacity(session.question_ids.len());
+        for (i, id) in session.question_ids.iter().enumerate() {
+            let q = question_repo::get_question(conn, id)?;
+            let attempt = practice_repo::get_attempt(conn, session_id, id)?;
+            let (display_no, kind) = match &q {
+                Some(q) => (q.display_no.clone(), q.kind),
+                None => ("(已删除)".to_string(), QuestionKind::Unsupported),
+            };
+            out.push(SheetItemDto {
+                index: i as i64,
+                question_id: id.clone(),
+                display_no,
+                kind,
+                answered: attempt.is_some(),
+                is_correct: attempt.as_ref().map(|a| a.is_correct),
+                selected_keys: attempt.as_ref().map(|a| a.selected_keys.clone()).unwrap_or_default(),
+                user_answer: attempt.as_ref().and_then(|a| a.user_answer.clone()),
+                question_revision: attempt.as_ref().map(|a| a.question_revision),
+                answered_at: attempt.as_ref().map(|a| a.answered_at.clone()),
+            });
+        }
+        Ok(out)
+    })
+}
+
 /// 取下一道未作答的题；全部答完或会话非 active 时返回 None。
 pub fn get_next_question(ctx: &AppCtx, session_id: &str) -> AppResult<Option<QuestionDto>> {
     ctx.with_db(|conn| {
@@ -101,7 +130,15 @@ fn question_repo_get(conn: &rusqlite::Connection, id: &str) -> AppResult<Option<
 }
 
 /// 提交作答：一次事务完成「作答记录 + 错题状态 + 会话进度」。重复提交幂等，不重复计分、不重复计错。
-pub fn submit_answer(ctx: &AppCtx, session_id: &str, question_id: &str, selected_keys: &[String]) -> AppResult<GradeResult> {
+/// 客观题按选项判分；计算分析题/综合题需先查看参考答案，再传 self_correct 自评（true=做对，false=做错）。
+pub fn submit_answer(
+    ctx: &AppCtx,
+    session_id: &str,
+    question_id: &str,
+    selected_keys: &[String],
+    self_correct: Option<bool>,
+    user_answer: Option<&str>,
+) -> AppResult<GradeResult> {
     ctx.with_db(|conn| {
         let tx = conn.unchecked_transaction()?;
         let session = practice_repo::require_session(&tx, session_id)?;
@@ -122,6 +159,7 @@ pub fn submit_answer(ctx: &AppCtx, session_id: &str, question_id: &str, selected
                 is_correct: existing.is_correct,
                 selected_keys: existing.selected_keys,
                 correct_keys: q.correct_keys.clone(),
+                user_answer: existing.user_answer,
                 explanation: q.explanation.clone(),
                 wrong_status: wrong.as_ref().map(|w| w.status).unwrap_or(WrongStatus::None),
                 wrong_count: wrong.as_ref().map(|w| w.wrong_count).unwrap_or(0),
@@ -130,14 +168,31 @@ pub fn submit_answer(ctx: &AppCtx, session_id: &str, question_id: &str, selected
             });
         }
 
-        let selected = normalize_keys(selected_keys);
-        if selected.is_empty() {
-            return Err(AppError::validation("请至少选择一个选项"));
+        let mut selected = normalize_keys(selected_keys);
+        let stored_answer: Option<String>;
+        let is_correct: bool;
+        if q.kind.is_subjective() {
+            let judged = self_correct
+                .ok_or_else(|| AppError::validation("计算分析题/综合题请先查看参考答案，再选择「我做对了」或「我做错了」"))?;
+            selected.clear();
+            let text = user_answer.unwrap_or("").trim().to_string();
+            if text.chars().count() > 20000 {
+                return Err(AppError::validation("作答文本过长（最多 20000 字）"));
+            }
+            stored_answer = if text.is_empty() { None } else { Some(text) };
+            is_correct = judged;
+        } else if q.kind.is_choice() {
+            if selected.is_empty() {
+                return Err(AppError::validation("请至少选择一个选项"));
+            }
+            is_correct = grade_choice(q.kind, &q.correct_keys, &selected)
+                .ok_or_else(|| AppError::new("unsupported_question", "该题类型不支持判分"))?;
+            stored_answer = None;
+        } else {
+            return Err(AppError::new("unsupported_question", "该题类型暂不支持作答"));
         }
-        let is_correct = grade_choice(q.kind, &q.correct_keys, &selected)
-            .ok_or_else(|| AppError::new("unsupported_question", "主观题/非客观题不支持自动判分"))?;
         let now = now_utc();
-        let inserted = practice_repo::insert_attempt(&tx, session_id, question_id, &selected, is_correct, q.revision, &now)?;
+        let inserted = practice_repo::insert_attempt(&tx, session_id, question_id, &selected, stored_answer.as_deref(), is_correct, q.revision, &now)?;
         if !inserted {
             return Err(AppError::conflict("作答记录写入冲突，请重试"));
         }
@@ -178,6 +233,7 @@ pub fn submit_answer(ctx: &AppCtx, session_id: &str, question_id: &str, selected
             is_correct,
             selected_keys: selected,
             correct_keys: q.correct_keys.clone(),
+            user_answer: stored_answer,
             explanation: q.explanation.clone(),
             wrong_status: wrong.as_ref().map(|w| w.status).unwrap_or(WrongStatus::None),
             wrong_count: wrong.as_ref().map(|w| w.wrong_count).unwrap_or(0),

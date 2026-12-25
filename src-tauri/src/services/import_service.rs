@@ -20,7 +20,7 @@ fn sha256_file_bytes(bytes: &[u8]) -> String {
     hex::encode(h.finalize())
 }
 
-fn sanitize_file_name(name: &str) -> String {
+pub fn sanitize_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| if "\\/:*?\"<>|\0\r\n\t".contains(c) { '_' } else { c })

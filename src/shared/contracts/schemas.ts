@@ -171,7 +171,7 @@ const looseString = z
 
 export const aiQuestionSchema = z.object({
   displayNo: looseString,
-  kind: z.enum(['single_choice', 'multiple_choice', 'unsupported']),
+  kind: z.enum(['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported']),
   stem: looseString,
   options: z
     .array(z.object({ key: looseString, text: z.union([z.string(), z.number()]).transform((v) => String(v)) }))
@@ -221,7 +221,7 @@ export function deriveQuestionWarnings(q: Pick<QuestionDto, 'kind' | 'stem' | 'o
   if (q.kind === 'unsupported') add('unsupported_question_type');
   const optionKeys = q.options.map((o) => o.key.trim().toUpperCase());
   const correct = normalizeKeys(q.correctKeys);
-  if (q.kind !== 'unsupported') {
+  if (q.kind === 'single_choice' || q.kind === 'multiple_choice') {
     if (q.options.length === 0) {
       add('missing_option');
     } else if (q.kind === 'single_choice' && q.options.length !== 4) {
@@ -245,7 +245,7 @@ export function deriveQuestionWarnings(q: Pick<QuestionDto, 'kind' | 'stem' | 'o
  * 返回 null 表示不可自动判分（主观题/不支持题型）。
  */
 export function gradeChoice(kind: QuestionKind, correctKeys: readonly string[], selectedKeys: readonly string[]): boolean | null {
-  if (kind === 'unsupported') return null;
+  if (kind !== 'single_choice' && kind !== 'multiple_choice') return null;
   const correct = normalizeKeys(correctKeys);
   const selected = normalizeKeys(selectedKeys);
   if (correct.length === 0) return false; // 答案缺失时不可判对

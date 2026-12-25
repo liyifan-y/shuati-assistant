@@ -79,13 +79,20 @@ fn write_backup_zip(ctx: &AppCtx, kind: &str, final_zip_path: &Path) -> AppResul
             Ok(v)
         })?;
 
-        // 2) 原 PDF 文件
+        // 2) 原 PDF 文件与上传收件箱文件
         let mut files: Vec<(String, PathBuf)> = vec![("cpa-study.db".to_string(), db_snapshot.clone())];
         if paths.sources_dir.exists() {
             let mut src_files = Vec::new();
             collect_files(&paths.sources_dir, &paths.sources_dir, &mut src_files);
             for (rel, abs) in src_files {
                 files.push((format!("sources/{rel}"), abs));
+            }
+        }
+        if paths.inbox_dir.exists() {
+            let mut inbox_files = Vec::new();
+            collect_files(&paths.inbox_dir, &paths.inbox_dir, &mut inbox_files);
+            for (rel, abs) in inbox_files {
+                files.push((format!("inbox/{rel}"), abs));
             }
         }
 
@@ -103,7 +110,7 @@ fn write_backup_zip(ctx: &AppCtx, kind: &str, final_zip_path: &Path) -> AppResul
             created_at: now.clone(),
             app_version: ctx.app_version.clone(),
             kind: kind.to_string(),
-            includes: vec!["database".into(), "sources".into()],
+            includes: vec!["database".into(), "sources".into(), "inbox".into()],
             file_count: files.len() as i64,
             total_bytes,
             checksums,
@@ -372,6 +379,18 @@ pub fn restore_backup(ctx: &AppCtx, package_path: &str) -> AppResult<RestoreResu
             std::fs::create_dir_all(&paths.sources_dir)?;
         }
         let _ = std::fs::remove_dir_all(&old_sources);
+        // 上传收件箱目录随备份恢复（旧备份包没有 inbox 时清空为干净目录）
+        let staged_inbox = staging.join("inbox");
+        let old_inbox = paths.temp_dir.join(format!("inbox-old-{}", new_id()));
+        if paths.inbox_dir.exists() {
+            let _ = std::fs::rename(&paths.inbox_dir, &old_inbox);
+        }
+        if staged_inbox.exists() {
+            copy_dir_recursive(&staged_inbox, &paths.inbox_dir)?;
+        } else {
+            let _ = std::fs::create_dir_all(&paths.inbox_dir);
+        }
+        let _ = std::fs::remove_dir_all(&old_inbox);
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&staging);

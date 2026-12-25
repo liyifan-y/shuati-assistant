@@ -1220,3 +1220,292 @@ pre.code {
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* ---------- upload panel（题库页右栏：按章节上传题目/答案 PDF） ---------- */
+.upload-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 8px;
+}
+
+.upload-file-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-hint {
+  align-items: flex-start;
+  line-height: 1.75;
+  font-size: 12.5px;
+}
+
+.upload-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.upload-item:first-of-type {
+  border-top: 0;
+}
+
+/* ---------- editor（改题：选题修改答案与解析） ---------- */
+.editor-layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.editor-qlist {
+  max-height: calc(100vh - 320px);
+  min-height: 260px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.editor-qitem {
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 8px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  color: var(--text);
+}
+
+.editor-qitem:hover {
+  background: var(--surface-2);
+}
+
+.editor-qitem.selected {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.editor-qno {
+  font-size: 13px;
+}
+
+.editor-qpreview {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.editor-stem {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  line-height: 1.8;
+  font-size: 14px;
+  max-height: 320px;
+  overflow: auto;
+  word-break: break-word;
+}
+
+.editor-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.editor-option.is-answer {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.editor-option.is-answer .option-letter {
+  border-color: var(--success);
+  background: var(--success);
+  color: #fff;
+}
+
+.editor-answer-title {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.editor-key-btn {
+  min-width: 46px;
+  font-weight: 700;
+  font-size: 15px;
+  height: 36px;
+  padding: 4px 12px;
+}
+
+.editor-key-btn.active {
+  background: var(--success);
+  border-color: var(--success);
+  color: #fff;
+}
+
+.editor-key-btn.active:hover {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+/* ---------- practice run + 答题卡 ---------- */
+.practice-run-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 16px;
+  align-items: start;
+}
+
+.sheet-card {
+  position: sticky;
+  top: 0;
+}
+
+.sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.sheet-btn {
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.sheet-btn.sheet-unanswered {
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-style: dashed;
+  cursor: default;
+}
+
+.sheet-btn.sheet-correct {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: #166534;
+}
+
+.sheet-btn.sheet-wrong {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: #991b1b;
+}
+
+.sheet-btn.sheet-current {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.sheet-btn.sheet-viewing {
+  outline: 2px dashed var(--primary);
+  outline-offset: 1px;
+}
+
+.sheet-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.sheet-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border: 1px solid var(--border-strong);
+}
+
+.dot-correct {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+
+.dot-wrong {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.dot-current {
+  background: var(--surface);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.dot-unanswered {
+  background: var(--surface-2);
+  border-style: dashed;
+}
+
+.subjective-box {
+  margin-bottom: 12px;
+}
+
+.subjective-input {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+@media (max-width: 1080px) {
+  .practice-run-layout {
+    grid-template-columns: 1fr;
+  }
+  .sheet-card {
+    order: -1;
+    position: static;
+  }
+  .sheet-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .editor-layout {
+    grid-template-columns: 1fr;
+  }
+  .editor-qlist {
+    max-height: 240px;
+    min-height: 0;
+  }
+}

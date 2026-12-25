@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
 import { sampleTree } from './helpers';
@@ -52,7 +52,7 @@ const stats = {
 };
 
 describe('App 应用壳', () => {
-  it('启动后加载目录树并展示六个导航入口', async () => {
+  it('启动后加载目录树并展示五个导航入口（无 AI 解析/旧校对台）', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
       if (name === 'get_catalogue_tree') return sampleTree() as never;
@@ -62,9 +62,9 @@ describe('App 应用壳', () => {
     });
     render(<App />);
     expect(screen.getByText('本地刷题')).toBeInTheDocument();
-    for (const label of ['题库', 'AI 解析', '校对台', '刷题', '统计', '设置']) {
-      expect(screen.getByRole('button', { name: new RegExp(label) })).toBeInTheDocument();
-    }
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    const navButtons = within(nav).getAllByRole('button');
+    expect(navButtons.map((b) => b.querySelector('.nav-label')?.textContent)).toEqual(['题库', '改题', '刷题', '统计', '设置']);
     await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
     expect(callMock).toHaveBeenCalledWith('get_catalogue_tree');
   });
@@ -122,16 +122,20 @@ describe('App 应用壳', () => {
     });
     render(<App />);
 
-    await userEvent.click(screen.getByRole('button', { name: /刷题/ }));
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    const navBtn = (label: string) => within(nav).getAllByRole('button').find((b) => b.querySelector('.nav-label')?.textContent === label)!;
+    await userEvent.click(navBtn('刷题'));
     expect(await screen.findByText('开始练习')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /统计/ }));
+    await userEvent.click(navBtn('统计'));
     expect(await screen.findByText('总体正确率（30 次作答）')).toBeInTheDocument();
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.getAllByText('第一章 会计概述').length).toBeGreaterThan(0);
 
-    await userEvent.click(screen.getByRole('button', { name: /设置/ }));
-    expect(await screen.findByText('模型服务与 API Key')).toBeInTheDocument();
+    await userEvent.click(navBtn('设置'));
+    expect(await screen.findByText('刷题默认')).toBeInTheDocument();
+    expect(screen.queryByText('AI 解析')).toBeNull();
+    expect(screen.queryByText('模型服务与 API Key')).toBeNull();
     expect(screen.getByText('D:/data/cpa-study/cpa-study.db')).toBeInTheDocument();
   });
 });

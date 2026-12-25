@@ -53,7 +53,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // catalog
+            // 题库目录：平台 / 科目 / 章节
             commands::catalog::get_catalogue_tree,
             commands::catalog::create_platform,
             commands::catalog::rename_platform,
@@ -63,50 +63,23 @@ pub fn run() {
             commands::catalog::rename_subject,
             commands::catalog::delete_subject,
             commands::catalog::reorder_subjects,
-            commands::catalog::create_material,
-            commands::catalog::rename_material,
-            commands::catalog::move_material,
-            commands::catalog::delete_material,
             commands::catalog::rename_chapter,
             commands::catalog::create_chapter_entry,
             commands::catalog::delete_chapter,
-            // import / preflight / chapters
-            commands::import::import_source,
-            commands::import::preflight_source,
-            commands::import::save_chapter_ranges,
-            commands::import::delete_source,
-            commands::import::list_sources,
-            // pdf
+            // 上传收件箱：按章节上传题目/答案 PDF，等待助手解析入库
+            commands::inbox::submit_inbox_upload,
+            commands::inbox::list_inbox_uploads,
+            commands::inbox::delete_inbox_upload,
+            // 原 PDF 阅读（刷题/改题时看原文）
             commands::pdf::read_source_base64,
-            commands::pdf::get_page_texts,
-            // parse
-            commands::parse::get_parse_defaults,
-            commands::parse::plan_parse,
-            commands::parse::start_parse,
-            commands::parse::get_parse_job,
-            commands::parse::list_parse_jobs,
-            commands::parse::cancel_parse_job,
-            commands::parse::retry_parse_block,
-            commands::parse::list_parse_blocks,
-            // review
-            commands::review::list_review_questions,
+            // 改题：读取题目 + 修改答案与解析
             commands::review::get_question,
-            commands::review::save_question_draft,
-            commands::review::confirm_question,
-            commands::review::flag_question,
-            commands::review::confirm_chapter,
-            commands::review::merge_questions,
-            commands::review::delete_question,
-            commands::review::get_question_sources,
-            commands::review::pair_answers,
-            commands::review::manual_pair_answer,
-            commands::review::list_question_versions,
-            commands::review::list_question_candidates,
-            commands::review::adopt_question_version,
-            // practice
+            commands::review::update_question_answer,
+            // 刷题：判分 / 自评 / 答题卡 / 错题 / 标记 / 统计
             commands::practice::start_practice,
             commands::practice::get_next_question,
             commands::practice::submit_answer,
+            commands::practice::get_session_sheet,
             commands::practice::resume_practice,
             commands::practice::abandon_practice,
             commands::practice::set_question_tag,
@@ -118,19 +91,10 @@ pub fn run() {
             commands::practice::get_stats,
             commands::practice::list_wrong_items,
             commands::practice::set_wrong_reason,
-            // ocr
-            commands::ocr::run_ocr,
-            commands::ocr::get_ocr_job,
-            commands::ocr::get_latest_ocr_job,
-            commands::ocr::cancel_ocr_job,
-            commands::ocr::list_ocr_pages,
-            // settings / credentials / backup
+            // 设置（刷题默认 / 数据目录）与备份恢复
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::settings::change_data_root,
-            commands::settings::set_api_key,
-            commands::settings::clear_api_key,
-            commands::settings::test_provider_connection,
             commands::settings::get_app_info,
             commands::backup::create_backup,
             commands::backup::list_backups,

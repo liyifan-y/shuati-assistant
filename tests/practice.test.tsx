@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
-import type { GradeResult, QuestionDto, SessionDto } from '../src/shared/contracts/domain';
+import type { GradeResult, QuestionDto, SessionDto, SheetItemDto } from '../src/shared/contracts/domain';
 import { makeAppValue, renderWithApp } from './helpers';
 
 vi.mock('../src/shared/api', async (importOriginal) => {
@@ -18,7 +18,7 @@ const callMock = vi.mocked(call);
 const q1: QuestionDto = {
   id: 'q1',
   chapterId: 'ch1',
-  displayNo: '1',
+  displayNo: '1.1',
   kind: 'single_choice',
   stem: '下列各项中，属于会计基本假设的是（  ）。',
   options: [
@@ -31,16 +31,16 @@ const q1: QuestionDto = {
   explanation: '会计基本假设包括会计主体、持续经营、会计分期和货币计量。',
   reviewStatus: 'confirmed',
   warnings: [],
-  confidence: 0.95,
+  confidence: 1,
   sources: [{ sourceId: 'src1', role: 'question', pageStart: 2, pageEnd: 2, excerpt: null }],
-  revision: 1,
+  revision: 0,
   updatedAt: '2026-12-21T00:00:00.000Z',
 };
 
 const q2: QuestionDto = {
   ...q1,
   id: 'q2',
-  displayNo: '4',
+  displayNo: '1.4',
   kind: 'multiple_choice',
   stem: '下列各项中，属于会计要素的有（  ）。',
   options: [
@@ -53,34 +53,71 @@ const q2: QuestionDto = {
   explanation: '资产、负债、所有者权益、收入、费用和利润均为会计要素。',
 };
 
+const q3: QuestionDto = {
+  ...q1,
+  id: 'q3',
+  displayNo: '1.16',
+  kind: 'calculation',
+  stem: '甲公司对投资性房地产采用公允价值模式进行后续计量……\n要求：\n（1）编制相关会计分录。',
+  options: [],
+  correctKeys: [],
+  explanation: '（1）会计分录为：\n借：投资性房地产——成本 16 000\n贷：固定资产 15 000',
+};
+
+const pool = [q1, q2, q3];
+
+interface AttemptState {
+  selected: string[];
+  correct: boolean;
+  userAnswer: string | null;
+}
+
 interface ServerState {
   index: number;
-  attempts: Record<string, { selected: string[]; correct: boolean }>;
+  attempts: Record<string, AttemptState>;
   wrong: { status: 'none' | 'active' | 'mastered' | 'removed'; count: number };
 }
 
 function setupServer(): ServerState {
   const state: ServerState = { index: 0, attempts: {}, wrong: { status: 'none', count: 0 } };
-  const pool = [q1, q2];
   const session = (over: Partial<SessionDto> = {}): SessionDto => {
     const attempts = Object.values(state.attempts);
+    const done = attempts.length >= pool.length;
     return {
       id: 'sess1',
       mode: 'practice',
       filter: {},
-      status: 'active',
+      status: done ? 'completed' : 'active',
       currentIndex: state.index,
       totalQuestions: pool.length,
       answeredCount: attempts.length,
       correctCount: attempts.filter((a) => a.correct).length,
       createdAt: '2026-12-21T00:00:00.000Z',
       updatedAt: '2026-12-21T00:00:00.000Z',
-      finishedAt: null,
+      finishedAt: done ? '2026-12-21T00:10:00.000Z' : null,
       ...over,
     };
   };
+  const sheet = (): SheetItemDto[] =>
+    pool.map((q, i) => {
+      const a = state.attempts[q.id];
+      return {
+        index: i,
+        questionId: q.id,
+        displayNo: q.displayNo,
+        kind: q.kind,
+        answered: !!a,
+        isCorrect: a ? a.correct : null,
+        selectedKeys: a ? a.selected : [],
+        userAnswer: a ? a.userAnswer : null,
+        questionRevision: a ? q.revision : null,
+        answeredAt: a ? '2026-12-21T00:05:00.000Z' : null,
+      };
+    });
   callMock.mockImplementation(async (name: string, args?: any) => {
     switch (name) {
+      case 'get_settings':
+        return { defaultMode: 'practice', defaultPracticeCount: 20 } as never;
       case 'list_sessions':
         return [] as never;
       case 'start_practice':
@@ -88,12 +125,25 @@ function setupServer(): ServerState {
         return session() as never;
       case 'get_next_question':
         return (pool[state.index] ?? null) as never;
+      case 'get_session_sheet':
+        return sheet() as never;
+      case 'get_question': {
+        return pool.find((q) => q.id === args.questionId) as never;
+      }
       case 'submit_answer': {
         const q = pool.find((x) => x.id === args.questionId)!;
-        const selected: string[] = [...args.selectedKeys].map((k: string) => k.toUpperCase()).sort();
-        const correct = [...q.correctKeys].sort();
-        const isCorrect = selected.length === correct.length && selected.every((k, i) => k === correct[i]);
-        state.attempts[q.id] = { selected, correct: isCorrect };
+        let selected: string[] = [];
+        let isCorrect: boolean;
+        let userAnswer: string | null = null;
+        if (q.kind === 'single_choice' || q.kind === 'multiple_choice') {
+          selected = [...args.selectedKeys].map((k: string) => k.toUpperCase()).sort();
+          const correct = [...q.correctKeys].sort();
+          isCorrect = selected.length === correct.length && selected.every((k, i) => k === correct[i]);
+        } else {
+          isCorrect = args.selfCorrect === true;
+          userAnswer = args.userAnswer ?? null;
+        }
+        state.attempts[q.id] = { selected, correct: isCorrect, userAnswer };
         if (!isCorrect) {
           state.wrong = { status: 'active', count: state.wrong.status === 'active' ? state.wrong.count + 1 : 1 };
         }
@@ -105,15 +155,16 @@ function setupServer(): ServerState {
           selectedKeys: selected,
           correctKeys: q.correctKeys,
           explanation: q.explanation,
-          wrongStatus: state.wrong.status,
-          wrongCount: state.wrong.count,
+          userAnswer,
+          wrongStatus: isCorrect ? 'none' : state.wrong.status,
+          wrongCount: isCorrect ? 0 : state.wrong.count,
           duplicate: false,
           questionRevision: q.revision,
         };
         return res as never;
       }
       case 'resume_practice':
-        return session({ status: state.index >= pool.length ? 'completed' : 'active' }) as never;
+        return session() as never;
       case 'get_question_meta': {
         const qid = args.questionId as string;
         const att = state.attempts[qid];
@@ -121,7 +172,9 @@ function setupServer(): ServerState {
         return { questionId: qid, tags: [], wrongStatus, wrongCount: att && !att.correct ? state.wrong.count : 0, lastWrongAt: null, reasonTags: [] } as never;
       }
       case 'set_question_tag':
+        return null as never;
       case 'resolve_wrong_item':
+        state.wrong.status = args.action === 'mastered' ? 'mastered' : args.action === 'remove' ? 'removed' : 'active';
         return null as never;
       default:
         return null as never;
@@ -130,29 +183,36 @@ function setupServer(): ServerState {
   return state;
 }
 
-describe('PracticePage（刷题）', () => {
+describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
   beforeEach(() => {
     callMock.mockReset();
   });
 
-  it('开始练习 → 键盘选答案 → 提交判对 → 显示解析 → 下一题 → 多选少选判错并入错题集 → 完成', async () => {
+  it('单选/多选判分 → 计算分析题看参考答案自评 → 答题卡回看已答题目 → 完成', async () => {
     setupServer();
     renderWithApp(<PracticePage />, makeAppValue());
 
     expect(await screen.findByText('开始练习')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /开始 \/ 继续练习/ }));
 
-    // 第 1 题（单选）
+    // 第 1 题（单选）+ 答题卡 3 个题号
     expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
-    // 数字键 2 → 选中 B
+    expect(screen.getByText('答题卡')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，未作答，当前题/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /答题卡第 2 题，题 1\.4，多选题，未作答/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，未作答/ })).toBeDisabled();
+
+    // 数字键 2 → 选中 B，Enter 提交
     fireEvent.keyDown(window, { key: '2' });
     await waitFor(() => expect(screen.getByRole('button', { name: /会计主体/ })).toHaveAttribute('aria-pressed', 'true'));
-    // Enter 提交
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(await screen.findByText('✓ 回答正确')).toBeInTheDocument();
     expect(screen.getByText('我的答案：B')).toBeInTheDocument();
     expect(screen.getByText('正确答案：B')).toBeInTheDocument();
     expect(screen.getByText(/会计基本假设包括会计主体、持续经营/)).toBeInTheDocument();
+    // 答题卡第 1 题变为可回看的正确项
+    const sheet1 = await screen.findByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，正确，点击回看/ });
+    expect(sheet1).toBeEnabled();
 
     // 再次 Enter → 下一题（多选）
     fireEvent.keyDown(window, { key: 'Enter' });
@@ -168,11 +228,81 @@ describe('PracticePage（刷题）', () => {
     expect(screen.getByText('错题状态：错题集中')).toBeInTheDocument();
     expect(screen.getByText(/已自动加入错题集/)).toBeInTheDocument();
 
-    // 再 Enter → 没有下一题 → 完成视图
+    // 点答题卡第 1 题回看（只读），再点下一题回到当前题
+    await userEvent.click(await screen.findByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，正确，点击回看/ }));
+    expect(await screen.findByText('回看已答题目（只读）')).toBeInTheDocument();
+    expect(screen.getByText(/属于会计基本假设的是/)).toBeInTheDocument();
+    const nextBtn = await screen.findByRole('button', { name: /下一题 →/ });
+    await userEvent.click(nextBtn);
+    await waitFor(() => expect(screen.queryByText('回看已答题目（只读）')).toBeNull());
+    expect(screen.getByText(/属于会计要素的有/)).toBeInTheDocument();
+    expect(screen.getByText('✕ 回答错误')).toBeInTheDocument();
+
+    // 再 Enter → 第 3 题（计算分析题）
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(await screen.findByText(/甲公司对投资性房地产采用公允价值模式/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看参考答案' })).toBeInTheDocument();
+    const input = screen.getByLabelText('我的答案');
+    await userEvent.type(input, '借：投资性房地产 16000');
+    await userEvent.click(screen.getByRole('button', { name: '查看参考答案' }));
+    expect(await screen.findByText(/借：投资性房地产——成本 16 000/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /我做对了/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /我做错了/ })).toBeInTheDocument();
+
+    // 自评做对
+    await userEvent.click(screen.getByRole('button', { name: /我做对了/ }));
+    expect(await screen.findByText('✓ 自评：做对了')).toBeInTheDocument();
+    expect(screen.getByText('参考答案 / 解析')).toBeInTheDocument();
+    expect(callMock).toHaveBeenCalledWith(
+      'submit_answer',
+      expect.objectContaining({ questionId: 'q3', selfCorrect: true, userAnswer: '借：投资性房地产 16000' }),
+    );
+    expect(await screen.findByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，自评正确，点击回看/ })).toBeEnabled();
+
+    // Enter → 没有下一题 → 完成视图
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(await screen.findByText('本次练习完成')).toBeInTheDocument();
-    expect(screen.getByText(/共 2 题，已答 2 题，正确 1 题/)).toBeInTheDocument();
-    expect(screen.getAllByText(/正确率 50%/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/共 3 题，已答 3 题，正确 2 题/)).toBeInTheDocument();
+    expect(screen.getAllByText(/正确率 66\.7%/).length).toBeGreaterThan(0);
+
+    // 完成后仍可通过答题卡回看主观题（显示我的作答 + 参考答案）
+    await userEvent.click(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，自评正确，点击回看/ }));
+    expect(await screen.findByText('回看已答题目（只读）')).toBeInTheDocument();
+    expect(screen.getByText('我的作答（仅本机保存）')).toBeInTheDocument();
+    expect(screen.getByText('借：投资性房地产 16000')).toBeInTheDocument();
+    expect(screen.getAllByText('参考答案 / 解析').length).toBeGreaterThan(0);
+  });
+
+  it('计算分析题自评做错：自动加入错题集并可按错题处理', async () => {
+    setupServer();
+    renderWithApp(<PracticePage />, makeAppValue());
+    await userEvent.click(await screen.findByRole('button', { name: /开始 \/ 继续练习/ }));
+    await screen.findByText(/属于会计基本假设的是/);
+    // 第 1 题答对
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await screen.findByText('✓ 回答正确');
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await screen.findByText(/属于会计要素的有/);
+    // 第 2 题答对（A、B、D）
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: '4' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await screen.findByText('✓ 回答正确');
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await screen.findByText(/甲公司对投资性房地产采用公允价值模式/);
+    // 第 3 题：不写答案直接看参考答案，自评做错
+    await userEvent.click(screen.getByRole('button', { name: '查看参考答案' }));
+    await userEvent.click(await screen.findByRole('button', { name: /我做错了/ }));
+    expect(await screen.findByText('✕ 自评：做错了')).toBeInTheDocument();
+    expect(screen.getByText('错题状态：错题集中')).toBeInTheDocument();
+    expect(screen.getByText(/已自动加入错题集/)).toBeInTheDocument();
+    expect(callMock).toHaveBeenCalledWith('submit_answer', expect.objectContaining({ questionId: 'q3', selfCorrect: false, userAnswer: null }));
+    expect(await screen.findByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，自评错误，点击回看，当前题/ })).toBeInTheDocument();
+    // 已掌握移出
+    await userEvent.click(screen.getByRole('button', { name: '已掌握，移出' }));
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('resolve_wrong_item', { questionId: 'q3', action: 'mastered' }));
   });
 
   it('未选选项点击提交会提示，不调用 submit_answer', async () => {
@@ -180,8 +310,7 @@ describe('PracticePage（刷题）', () => {
     const app = makeAppValue();
     renderWithApp(<PracticePage />, app);
     await userEvent.click(await screen.findByRole('button', { name: /开始 \/ 继续练习/ }));
-    expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
-    // 未选选项时按钮为禁用态；按 Enter 会给出提示而不发起提交
+    await screen.findByText(/属于会计基本假设的是/);
     expect(screen.getByRole('button', { name: /提交答案/ })).toBeDisabled();
     fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => expect(app.toast).toHaveBeenCalledWith(expect.stringContaining('请先选择选项'), 'info'));

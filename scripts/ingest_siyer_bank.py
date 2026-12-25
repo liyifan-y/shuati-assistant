@@ -1,21 +1,26 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-直接把「斯尔《只做好题》」系列的题目册（OCR 文本层 PDF）与答案册 PDF 解析成题库并写入本地 SQLite。
+把「斯尔《只做好题》」系列的题目册（带文本层 PDF）与答案册 PDF 解析成题库并写入本地 SQLite。
+支持：单项选择题、多项选择题、计算分析题、综合题（主观题保留参考答案/解析，在应用内自评）。
 
 用法（示例）：
+  # 1) 整本书重建某个资料（dry-run 先看统计，确认后加 --apply）
   python scripts/ingest_siyer_bank.py \
       --question-pdf "题目ocr.pdf" --answer-pdf "答案.pdf" \
-      --platform 斯尔 --subject 会计 --material 会计练习 \
-      --db "D:/课程/CPA/cpa刷题/cpa-study.db" --apply
+      --platform 斯尔 --subject 会计 --material 会计练习 --apply
+
+  # 2) 处理题库页「上传题目与答案」收件箱里待解析的上传（按上传时选择的章节入库）
+  python scripts/ingest_siyer_bank.py --list-inbox
+  python scripts/ingest_siyer_bank.py --inbox-all --apply
+  python scripts/ingest_siyer_bank.py --inbox <upload_id> --apply
 
 说明：
   - 默认 dry-run，只解析和质检并打印统计，不写数据库；加 --apply 才写入。
-  - 目录按 平台 → 科目 → 章节：脚本替换该「资料」下原有的章节与题目（内部资料容器对界面不可见）。
   - 写入前自动把数据库备份到数据目录 backups/cpa-direct-import-<时间>.db。
-  - 请先关闭 CPA Study 应用再执行 --apply（脚本会尝试加写锁，失败会报错）。
-  - 解析规则针对斯尔《只做好题》排版：题号 `章.题`（如 1.1、13.49）、单选/多选题各 4 个选项、
-    答案册每道题以「斯尔解析」开头并紧跟答案字母与解析正文。若格式不符会报错而不是写入脏数据。
+  - 全书模式替换该「资料」下原有的章节与题目；收件箱模式只替换上传时选中的那个章节的题目。
+  - 章节标题里的「第X章」用于与上传 PDF 中的章号对应；若上传 PDF 只有一章则自动使用该章。
+  - 题目/答案/解析全部来自 PDF 文本层；质检不通过会报错而不是写入脏数据。
 """
 from __future__ import annotations
 
@@ -40,6 +45,20 @@ import pymupdf as fitz
 
 CN_DIGITS = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
 CN_NUM_CHARS = '零一二三四五六七八九十'
+
+SUBJECTIVE_KINDS = {
+    '计算分析题': 'calculation',
+    '综合题': 'comprehensive',
+    '简答题': 'comprehensive',
+    '案例分析题': 'comprehensive',
+    '计算问答题': 'comprehensive',
+}
+KIND_LABELS = {
+    'single_choice': '单选',
+    'multiple_choice': '多选',
+    'calculation': '计算分析',
+    'comprehensive': '综合',
+}
 
 
 def cn_to_int(s: str) -> int:
@@ -86,7 +105,7 @@ def sec_kind(s: str):
         return 'single_choice'
     if t == '多项选择题':
         return 'multiple_choice'
-    return 'other'
+    return SUBJECTIVE_KINDS.get(t, 'other')
 
 
 def find_q_chapters(doc):
@@ -196,13 +215,38 @@ def norm(s: str) -> str:
     return re.sub(r' {2,}', ' ', s).strip()
 
 
+# 主观题（计算分析/综合题）按结构标记换行，避免资料一/要求/小问/分录挤成一团
+SUBJECTIVE_BREAK_RE = re.compile(
+    r'^(?:资料[一二三四五六七八九十百]+[：:]|要求[：:]|其他(?:有关)?资料[：:]|注[：:]|提示[：:]|理由[：:]|问题[：:]|解答[：:]|'
+    r'【[^】]{1,16}】|[（(]\d{1,2}[）)]|[①②③④⑤⑥⑦⑧⑨⑩]|第[一二三四五六七八九十]+[步问]|'
+    r'借[：:]|贷[：:]|会计分录[：:]?|事项[（(]?\d+[）)]?)'
+)
+SENTENCE_END = '。！？：；'
+
+
+def append_subjective(text: str, line: str) -> str:
+    line = norm(line)
+    if not line:
+        return text
+    if not text:
+        return line
+    # OCR 偶发的相邻重复行
+    if text.endswith(line):
+        return text
+    if SUBJECTIVE_BREAK_RE.match(line) or (text[-1] in SENTENCE_END and len(line) > 1 and line[0] not in '，。、；：）】》”’'):
+        return text + '\n' + line
+    return join_text(text, line)
+
+
 def clean_lines(doc, start: int, end: int):
     out = []
     for p in range(start - 1, end):
         for s in raw_lines(doc, p):
             if is_furniture(s) or RUN_HDR_RE.match(s):
                 continue
-            if s in ('做新变', '续表', '答案与解析'):
+            if '答案与解析' in s and ('|' in s or '｜' in s):
+                continue
+            if s in ('做新变', '续表', '答案与解析', '精准答疑'):
                 continue
             out.append((p + 1, s))
     return out
@@ -242,15 +286,18 @@ def parse_questions(doc, ch):
                 continue
         if cur is None:
             continue
-        om = OPT_RE.match(s)
-        if om and len(cur['options']) < 4 and om.group(1) == 'ABCD'[len(cur['options'])]:
-            cur['options'].append({'key': om.group(1), 'text': norm(om.group(2))})
-            cur['page_end'] = page
-            continue
-        if cur['options']:
-            cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
+        if kind in ('single_choice', 'multiple_choice'):
+            om = OPT_RE.match(s)
+            if om and len(cur['options']) < 4 and om.group(1) == 'ABCD'[len(cur['options'])]:
+                cur['options'].append({'key': om.group(1), 'text': norm(om.group(2))})
+                cur['page_end'] = page
+                continue
+            if cur['options']:
+                cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
+            else:
+                cur['stem'] = join_text(cur['stem'], norm(s))
         else:
-            cur['stem'] = join_text(cur['stem'], norm(s))
+            cur['stem'] = append_subjective(cur['stem'], s)
         cur['page_end'] = page
     finalize()
     return qs
@@ -260,10 +307,18 @@ KEY_RE = re.compile(r'^[^\w\u4e00-\u9fff]*([A-D]{1,4})(?![A-Za-z])[\s\u3000]*')
 
 
 def parse_details(doc, ch):
+    """返回 keys, details, dpages(start), dpend, kinds。"""
     lines = clean_lines(doc, ch['page'], ch['end'])
     n = len(lines)
     marks = [i for i, (_, s) in enumerate(lines) if '斯尔解析' in s]
-    details, keys, dpages = {}, {}, {}
+    sec_at = []
+    sec = None
+    for _page, s in lines:
+        sk = sec_kind(s)
+        if sk:
+            sec = sk
+        sec_at.append(sec)
+    details, keys, dpages, dpend, kinds = {}, {}, {}, {}, {}
     last_no = 0
     for k, i in enumerate(marks):
         page, s = lines[i]
@@ -281,34 +336,104 @@ def parse_details(doc, ch):
         if no is None:
             no = last_no + 1
         elif no <= last_no:
-            raise ValueError(f"答案册第 {ch['num']} 章解析题号非递增：{no}（上一条 {last_no}）")
+            raise ValueError(f"答案册第 {ch['num']} 章解析题号非递增：{no}（上一条 {last_no}，第 {page} 页）")
         last_no = no
         after = s.split('斯尔解析', 1)[1]
         j = marks[k + 1] if k + 1 < len(marks) else n
-        parts = [after.strip()] if after.strip() else []
-        for t in range(i + 1, j):
-            x = lines[t][1]
-            if re.match(r'^\d{1,2}\.\d{1,2}\s*$', x):
-                continue
-            if re.match(r'^\d{1,2}\.\d{1,2}\D{0,3}斯尔解析', x):
-                continue
-            if sec_kind(x) or x in ('做新变', '续表'):
-                continue
-            parts.append(x)
-        raw = ''
-        for p in parts:
-            raw = join_text(raw, p) if raw else p
-        raw = norm(raw)
-        km = KEY_RE.match(raw)
-        key, expl = None, raw
-        if km:
-            key = km.group(1)
-            expl = raw[km.end():].strip()
+        kind = sec_at[i] or 'unknown'
         full_no = f"{ch['num']}.{no}"
-        details[full_no] = expl
-        keys[full_no] = key
+        if kind in ('single_choice', 'multiple_choice'):
+            parts = [after.strip()] if after.strip() else []
+            for t in range(i + 1, j):
+                x = lines[t][1]
+                if re.match(r'^\d{1,2}\.\d{1,2}\s*$', x):
+                    continue
+                if re.match(r'^\d{1,2}\.\d{1,2}\D{0,3}斯尔解析', x):
+                    continue
+                if sec_kind(x) or x in ('做新变', '续表'):
+                    continue
+                parts.append(x)
+            raw = ''
+            for p in parts:
+                raw = join_text(raw, p) if raw else p
+            raw = norm(raw).replace('\u2003', ' ').replace('\u2005', ' ')
+            raw = re.sub(r' {2,}', ' ', raw).strip()
+            km = KEY_RE.match(raw)
+            key, expl = None, raw
+            if km:
+                key = km.group(1)
+                expl = raw[km.end():].strip()
+            keys[full_no] = key
+            details[full_no] = expl
+        else:
+            # 主观题：不剥离开头的字母（可能是 "A公司…" 之类正文），整段作为参考答案/解析
+            text = after.strip() if after.strip() else ''
+            for t in range(i + 1, j):
+                x = lines[t][1]
+                if re.match(r'^\d{1,2}\.\d{1,2}\s*$', x):
+                    continue
+                if re.match(r'^\d{1,2}\.\d{1,2}\D{0,3}斯尔解析', x):
+                    continue
+                if sec_kind(x):
+                    continue
+                text = append_subjective(text, x)
+            keys[full_no] = None
+            details[full_no] = text.strip()
+        kinds[full_no] = kind
         dpages[full_no] = page
-    return keys, details, dpages
+        end_page = page
+        for t in range(j - 1, i, -1):
+            if lines[t][1] and not re.match(r'^\d{1,2}\.\d{1,2}\s*$', lines[t][1]):
+                end_page = max(page, lines[t][0])
+                break
+        dpend[full_no] = end_page
+    return keys, details, dpages, dpend, kinds
+
+
+def _validate_and_build(qs, keys, details, dpages, dpend, kinds, ch_num, answer_fallback):
+    out = []
+    for q in qs:
+        no = q['no']
+        kind = q['kind']
+        expl = (details.get(no) or '').strip()
+        errs = []
+        if kinds.get(no) is not None and kinds.get(no) != kind:
+            errs.append(f"题型与答案册不一致（题目 {kind} / 答案 {kinds.get(no)}）")
+        if not q['stem']:
+            errs.append('题干为空')
+        if not expl:
+            errs.append('缺少解析/参考答案')
+        if kind in ('single_choice', 'multiple_choice'):
+            key = keys.get(no)
+            opts = q['options']
+            if len(opts) != 4 or [o['key'] for o in opts] != list('ABCD'):
+                errs.append('选项不完整')
+            if any(not o['text'] for o in opts):
+                errs.append('存在空选项')
+            if not key:
+                errs.append('缺少答案')
+            elif kind == 'single_choice' and len(key) != 1:
+                errs.append(f'单选题答案异常 {key}')
+            elif kind == 'multiple_choice' and len(key) < 2:
+                errs.append(f'多选题答案异常 {key}')
+            elif any(c not in 'ABCD' for c in key):
+                errs.append(f'答案字母异常 {key}')
+            correct_keys = sorted(key) if key else []
+        else:
+            if q['options']:
+                errs.append('主观题出现选项')
+            key = None
+            correct_keys = []
+        if errs:
+            raise ValueError(f"{no} 质检失败：{'；'.join(errs)}")
+        out.append({
+            'no': no, 'kind': kind, 'stem': q['stem'], 'options': q['options'],
+            'correct_keys': correct_keys, 'explanation': expl,
+            'page_start': q['page_start'], 'page_end': q['page_end'],
+            'answer_page_start': dpages.get(no, answer_fallback),
+            'answer_page_end': dpend.get(no, dpages.get(no, answer_fallback)),
+        })
+    return out
 
 
 def extract_book(question_pdf: Path, answer_pdf: Path):
@@ -326,40 +451,10 @@ def extract_book(question_pdf: Path, answer_pdf: Path):
     book = []
     for ch in q_chapters:
         qs = parse_questions(q_doc, ch)
-        keys, details, dpages = parse_details(a_doc, amap[ch['num']])
+        keys, details, dpages, dpend, kinds = parse_details(a_doc, amap[ch['num']])
         if [q['qno'] for q in qs] != list(range(1, len(qs) + 1)):
             raise ValueError(f"第 {ch['num']} 章题号不连续：{[q['qno'] for q in qs][:10]}")
-        out_qs = []
-        for q in qs:
-            no = q['no']
-            key = keys.get(no)
-            expl = (details.get(no) or '').strip()
-            opts = q['options']
-            errs = []
-            if len(opts) != 4 or [o['key'] for o in opts] != list('ABCD'):
-                errs.append('选项不完整')
-            if any(not o['text'] for o in opts):
-                errs.append('存在空选项')
-            if not q['stem']:
-                errs.append('题干为空')
-            if not key:
-                errs.append('缺少答案')
-            elif q['kind'] == 'single_choice' and len(key) != 1:
-                errs.append(f'单选题答案异常 {key}')
-            elif q['kind'] == 'multiple_choice' and len(key) < 2:
-                errs.append(f'多选题答案异常 {key}')
-            elif any(c not in 'ABCD' for c in key):
-                errs.append(f'答案字母异常 {key}')
-            if not expl:
-                errs.append('缺少解析')
-            if errs:
-                raise ValueError(f"{no} 质检失败：{'；'.join(errs)}")
-            out_qs.append({
-                'no': no, 'kind': q['kind'], 'stem': q['stem'], 'options': opts,
-                'correct_keys': sorted(key), 'explanation': expl,
-                'page_start': q['page_start'], 'page_end': q['page_end'],
-                'answer_page': dpages.get(no, amap[ch['num']]['page']),
-            })
+        out_qs = _validate_and_build(qs, keys, details, dpages, dpend, kinds, ch['num'], amap[ch['num']]['page'])
         book.append({
             'num': ch['num'],
             'title': f"第{int_to_cn(ch['num'])}章 {ch['title']}",
@@ -370,12 +465,76 @@ def extract_book(question_pdf: Path, answer_pdf: Path):
     return book
 
 
+def extract_single_chapter(question_doc, answer_doc, target_num, target_title):
+    q_chs = find_q_chapters(question_doc)
+    a_chs = find_a_chapters(answer_doc)
+    if not q_chs:
+        raise ValueError("题目 PDF 中未识别到章节标题（需要斯尔《只做好题》排版：章标题 + 题型分节）")
+    if not a_chs:
+        raise ValueError("答案 PDF 中未识别到答案章节（需要斯尔《只做好题》排版）")
+    if target_num is None:
+        if len(q_chs) == 1:
+            target_num = q_chs[0]['num']
+        else:
+            raise ValueError(f"无法从章节标题「{target_title}」识别章号，且上传的题目 PDF 含多章（{[c['num'] for c in q_chs]}）；请把章节改名为「第X章 …」")
+    qch = next((c for c in q_chs if c['num'] == target_num), None)
+    if not qch:
+        raise ValueError(f"题目 PDF 中找不到第 {target_num} 章（检测到：{[c['num'] for c in q_chs]}）")
+    ach = next((c for c in a_chs if c['num'] == target_num), None)
+    if not ach:
+        raise ValueError(f"答案 PDF 中找不到第 {target_num} 章的答案（检测到：{[c['num'] for c in a_chs]}）")
+    qs = parse_questions(question_doc, qch)
+    if not qs:
+        raise ValueError(f"第 {target_num} 章未解析出题目")
+    if [q['qno'] for q in qs] != list(range(1, len(qs) + 1)):
+        raise ValueError(f"第 {target_num} 章题号不连续：{[q['qno'] for q in qs][:10]}")
+    keys, details, dpages, dpend, kinds = parse_details(answer_doc, ach)
+    out_qs = _validate_and_build(qs, keys, details, dpages, dpend, kinds, target_num, ach['page'])
+    return {
+        'num': target_num, 'title': target_title,
+        'page_start': qch['page'], 'page_end': qch['end'],
+        'answer_page_start': ach['page'], 'answer_page_end': ach['end'],
+        'questions': out_qs,
+    }
+
+
 # ---------------------------------------------------------------------------
 # 数据库
 # ---------------------------------------------------------------------------
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.') + f"{datetime.now(timezone.utc).microsecond // 1000:03d}Z"
+
+
+def ensure_schema_v2(conn: sqlite3.Connection):
+    """如果应用尚未启动执行 v2 迁移，脚本按同一份 SQL 迁移文件补上（之后应用启动会识别为已应用）。"""
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    ver = conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]
+    if ver >= 2:
+        return
+    mig = Path(__file__).resolve().parent.parent / 'src-tauri' / 'migrations' / '0002_subjective_inbox.sql'
+    if not mig.exists():
+        raise SystemExit(f"缺少迁移文件：{mig}")
+    sql = mig.read_text(encoding='utf-8')
+    lines = [ln for ln in sql.splitlines() if not ln.lstrip().startswith('--')]
+    stmts = [s.strip() for s in '\n'.join(lines).split(';') if s.strip()]
+    conn.commit()
+    conn.execute('PRAGMA foreign_keys = OFF')
+    try:
+        conn.execute('BEGIN')
+        for st in stmts:
+            conn.execute(st)
+        bad = conn.execute('PRAGMA foreign_key_check').fetchone()
+        if bad:
+            raise RuntimeError(f"v2 迁移外键校验失败：{tuple(bad)}")
+        conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)", (now_utc(),))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute('PRAGMA foreign_keys = ON')
+    print(f"已升级数据库 schema 到 v2：{mig.name}")
 
 
 def default_db_path() -> Path:
@@ -401,16 +560,29 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def ensure_source(conn: sqlite3.Connection, data_root: Path, material_id: str, role: str, pdf_path: Path):
-    """在资料下查找指定角色的 PDF 来源；没有则复制进数据目录并登记（含逐页文本）。"""
+def safe_file_name(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\x00\r\n\t]', '_', name).strip().strip('.')
+    return cleaned or 'document.pdf'
+
+
+def ensure_source(conn: sqlite3.Connection, data_root: Path, material_id: str, role: str, pdf_path: Path, reuse_existing: bool = True):
+    """在资料下登记一个 PDF 来源（复制进 sources/ 并写逐页文本）。
+    reuse_existing=True 时同角色已存在来源则直接复用（全书重建场景）；收件箱场景按 sha256 复用/新建。"""
+    if reuse_existing:
+        row = conn.execute(
+            "SELECT id, stored_rel_path FROM source_documents WHERE material_id=? AND role=? ORDER BY created_at LIMIT 1",
+            (material_id, role),
+        ).fetchone()
+        if row:
+            return row[0], row[1], 'existing'
+    sha = sha256_file(pdf_path)
     row = conn.execute(
-        "SELECT id, page_count, stored_rel_path FROM source_documents WHERE material_id=? AND role=? ORDER BY created_at LIMIT 1",
-        (material_id, role),
+        "SELECT id, stored_rel_path FROM source_documents WHERE material_id=? AND role=? AND sha256=? LIMIT 1",
+        (material_id, role, sha),
     ).fetchone()
     if row:
-        return row[0], row[2], 'existing'
-    sha = sha256_file(pdf_path)
-    rel = f"sources/{sha[:16]}/{pdf_path.name}"
+        return row[0], row[1], 'existing'
+    rel = f"sources/{sha[:16]}/{safe_file_name(pdf_path.name)}"
     dest = data_root / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
@@ -433,28 +605,51 @@ def ensure_source(conn: sqlite3.Connection, data_root: Path, material_id: str, r
     return src_id, rel, 'created'
 
 
+def insert_chapter_questions(conn, chapter_id, q_src_id, a_src_id, questions, now):
+    total = 0
+    for q_idx, q in enumerate(questions):
+        qid = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO questions(id, chapter_id, display_no, kind, stem, correct_keys_json, explanation, review_status, warnings_json, confidence, sort_index, revision, origin, origin_job_id, deleted_at, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (qid, chapter_id, q['no'], q['kind'], q['stem'], json.dumps(q['correct_keys'], ensure_ascii=False),
+             q['explanation'], 'confirmed', '[]', 1.0, q_idx, 0, 'direct', None, None, now, now),
+        )
+        for oi, o in enumerate(q['options']):
+            conn.execute(
+                "INSERT INTO question_options(question_id, key, text, sort_index) VALUES (?,?,?,?)",
+                (qid, o['key'], o['text'], oi),
+            )
+        conn.execute(
+            "INSERT INTO question_sources(id, question_id, source_id, role, page_start, page_end, excerpt, origin, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), qid, q_src_id, 'question', q['page_start'], q['page_end'], None, 'direct', now),
+        )
+        conn.execute(
+            "INSERT INTO question_sources(id, question_id, source_id, role, page_start, page_end, excerpt, origin, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (str(uuid.uuid4()), qid, a_src_id, 'answer', q['answer_page_start'], q['answer_page_end'], None, 'direct', now),
+        )
+        total += 1
+    return total
+
+
+def backup_db(conn: sqlite3.Connection, data_root: Path) -> Path:
+    bdir = data_root / 'backups'
+    bdir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    backup_path = bdir / f"cpa-direct-import-{stamp}.db"
+    conn.execute('VACUUM INTO ?', (str(backup_path),))
+    return backup_path
+
+
 def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
                question_pdf: Path, answer_pdf: Path, ensure_material: bool, ensure_sources: bool, backup: bool = True):
     data_root = db_path.parent
-    conn = sqlite3.connect(str(db_path), timeout=2.0)
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA busy_timeout = 10000')
+    ensure_schema_v2(conn)
     conn.execute('PRAGMA foreign_keys = ON')
-    # 先尝试拿写锁，确认应用没有占用数据库
-    try:
-        conn.execute('BEGIN IMMEDIATE')
-        conn.execute('ROLLBACK')
-    except sqlite3.OperationalError as e:
-        conn.close()
-        raise SystemExit(f"无法获得数据库写锁（请先关闭 CPA Study 应用再重试）：{e}")
-
-    backup_path = None
-    if backup:
-        bdir = data_root / 'backups'
-        bdir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-        backup_path = bdir / f"cpa-direct-import-{stamp}.db"
-        conn.execute('VACUUM INTO ?', (str(backup_path),))
-
+    backup_path = backup_db(conn, data_root) if backup else None
     try:
         conn.execute('BEGIN IMMEDIATE')
         p_row = conn.execute("SELECT id FROM platforms WHERE name=?", (platform,)).fetchone()
@@ -490,8 +685,10 @@ def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
         q_src_id, q_rel, q_state = ensure_source(conn, data_root, material_id, 'question', question_pdf)
         a_src_id, a_rel, a_state = ensure_source(conn, data_root, material_id, 'answer', answer_pdf)
 
-        # 替换该资料下原有章节（级联删除原题、来源、解析任务）
+        # 替换该资料下原有章节（级联删除原题、来源、解析任务、作答）
         old_chapters = conn.execute("SELECT COUNT(*) FROM chapters WHERE material_id=?", (material_id,)).fetchone()[0]
+        # 收件箱记录引用了章节（ON DELETE CASCADE），整书重建时一并清理
+        conn.execute("DELETE FROM inbox_uploads WHERE chapter_id IN (SELECT id FROM chapters WHERE material_id=?)", (material_id,))
         conn.execute("DELETE FROM chapters WHERE material_id=?", (material_id,))
 
         now = now_utc()
@@ -502,28 +699,7 @@ def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
                 "INSERT INTO chapters(id, material_id, title, page_start, page_end, sort_index, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 (ch_id, material_id, ch['title'], ch['page_start'], ch['page_end'], ch_idx, now, now),
             )
-            for q_idx, q in enumerate(ch['questions']):
-                qid = str(uuid.uuid4())
-                conn.execute(
-                    "INSERT INTO questions(id, chapter_id, display_no, kind, stem, correct_keys_json, explanation, review_status, warnings_json, confidence, sort_index, revision, origin, origin_job_id, deleted_at, created_at, updated_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (qid, ch_id, q['no'], q['kind'], q['stem'], json.dumps(q['correct_keys'], ensure_ascii=False),
-                     q['explanation'], 'confirmed', '[]', 1.0, q_idx, 0, 'direct', None, None, now, now),
-                )
-                for oi, o in enumerate(q['options']):
-                    conn.execute(
-                        "INSERT INTO question_options(question_id, key, text, sort_index) VALUES (?,?,?,?)",
-                        (qid, o['key'], o['text'], oi),
-                    )
-                conn.execute(
-                    "INSERT INTO question_sources(id, question_id, source_id, role, page_start, page_end, excerpt, origin, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (str(uuid.uuid4()), qid, q_src_id, 'question', q['page_start'], q['page_end'], None, 'direct', now),
-                )
-                conn.execute(
-                    "INSERT INTO question_sources(id, question_id, source_id, role, page_start, page_end, excerpt, origin, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (str(uuid.uuid4()), qid, a_src_id, 'answer', q['answer_page'], q['answer_page'], None, 'direct', now),
-                )
-                total_q += 1
+            total_q += insert_chapter_questions(conn, ch_id, q_src_id, a_src_id, ch['questions'], now)
         conn.execute("UPDATE materials SET updated_at=? WHERE id=?", (now, material_id))
         conn.commit()
         try:
@@ -543,31 +719,195 @@ def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
         conn.close()
 
 
+def chapter_num_from_title(title: str):
+    m = re.search(r'第([一二三四五六七八九十]+)章', title or '')
+    return cn_to_int(m.group(1)) if m else None
+
+
+def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: str) -> dict:
+    """解析一条上传收件箱记录，把题目写入上传时选择的章节，并把记录标为 done。"""
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "SELECT i.*, c.title chapter_title, c.material_id, c.sort_index, m.name material_name, p.name platform_name, s.name subject_name "
+        "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
+        "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id WHERE i.id=?",
+        (upload_id,),
+    ).fetchone()
+    if not row:
+        raise ValueError(f"找不到上传记录：{upload_id}")
+    if row['status'] == 'done':
+        raise ValueError("该上传已入库（status=done），不重复处理")
+    q_path = data_root / row['question_stored_path']
+    if not q_path.exists():
+        raise ValueError(f"收件箱中的题目 PDF 不存在：{q_path}")
+    if not row['answer_stored_path']:
+        raise ValueError("该上传没有答案 PDF；当前解析器需要同时上传题目册与答案册（请删除后重新上传答案）")
+    a_path = data_root / row['answer_stored_path']
+    if not a_path.exists():
+        raise ValueError(f"收件箱中的答案 PDF 不存在：{a_path}")
+    target_num = chapter_num_from_title(row['chapter_title'])
+    try:
+        q_doc = fitz.open(str(q_path))
+        a_doc = fitz.open(str(a_path))
+    except Exception as e:
+        raise ValueError(f"无法打开上传的 PDF：{e}")
+    ch = extract_single_chapter(q_doc, a_doc, target_num, row['chapter_title'])
+    q_src_id, q_rel, _ = ensure_source(conn, data_root, row['material_id'], 'question', q_path, reuse_existing=False)
+    a_src_id, a_rel, _ = ensure_source(conn, data_root, row['material_id'], 'answer', a_path, reuse_existing=False)
+
+    # 只替换目标章节的题目（级联清理该章作答/错题/标记），并更新章节页码为本次上传 PDF 的页范围
+    old_q = conn.execute("SELECT COUNT(*) FROM questions WHERE chapter_id=?", (row['chapter_id'],)).fetchone()[0]
+    conn.execute("DELETE FROM questions WHERE chapter_id=?", (row['chapter_id'],))
+    now = now_utc()
+    # 上传的是「本章单独 PDF」时页码从 1 开始；若上传整本，则沿用解析到的章范围
+    q_page_count = q_doc.page_count
+    page_start = 1
+    page_end = q_page_count
+    if ch['num'] is not None and len(find_q_chapters(q_doc)) > 1:
+        page_start, page_end = ch['page_start'], ch['page_end']
+    conn.execute(
+        "UPDATE chapters SET page_start=?, page_end=?, updated_at=? WHERE id=?",
+        (page_start, page_end, now, row['chapter_id']),
+    )
+    # 若 PDF 内的真实章范围与首页不同（如整本上传），题目引用的页码需要相对整个 PDF，extract 已按整本页码给出
+    questions = ch['questions']
+    total = insert_chapter_questions(conn, row['chapter_id'], q_src_id, a_src_id, questions, now)
+    conn.execute(
+        "UPDATE inbox_uploads SET status='done', processed_at=?, updated_at=? WHERE id=?",
+        (now, now, upload_id),
+    )
+    return {
+        'upload_id': upload_id, 'chapter_id': row['chapter_id'], 'chapter_title': row['chapter_title'],
+        'platform': row['platform_name'], 'subject': row['subject_name'],
+        'replaced_questions': old_q, 'questions': total,
+        'kinds': {k: sum(1 for q in questions if q['kind'] == k) for k in KIND_LABELS if any(q['kind'] == k for q in questions)},
+        'question_source': q_rel, 'answer_source': a_rel,
+    }
+
+
+def list_inbox(db_path: Path, only_pending: bool = True):
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    sql = ("SELECT i.id, i.status, i.chapter_id, c.title chapter_title, p.name platform_name, s.name subject_name, m.name material_name, "
+           "i.question_file_name, i.answer_file_name, i.question_stored_path, i.answer_stored_path, i.question_byte_size, i.answer_byte_size, i.created_at, i.processed_at "
+           "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
+           "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id")
+    if only_pending:
+        sql += " WHERE i.status='pending'"
+    sql += " ORDER BY i.created_at, i.rowid"
+    try:
+        rows = [dict(r) for r in conn.execute(sql)]
+    except sqlite3.OperationalError as e:
+        if 'no such table' in str(e):
+            rows = []
+        else:
+            conn.close()
+            raise
+    conn.close()
+    return rows
+
+
 def main():
-    ap = argparse.ArgumentParser(description='斯尔《只做好题》PDF → 本地题库直导')
-    ap.add_argument('--question-pdf', required=True)
-    ap.add_argument('--answer-pdf', required=True)
+    ap = argparse.ArgumentParser(description='斯尔《只做好题》PDF → 本地题库直导（含计算分析题/综合题与上传收件箱）')
+    ap.add_argument('--question-pdf')
+    ap.add_argument('--answer-pdf')
     ap.add_argument('--db', default=None, help='默认自动读取应用数据目录（root.json 或 LOCALAPPDATA）')
     ap.add_argument('--platform', default='斯尔')
     ap.add_argument('--subject', default='会计')
-    ap.add_argument('--material', required=True)
+    ap.add_argument('--material')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--ensure-material', action='store_true')
     ap.add_argument('--ensure-sources', action='store_true')
     ap.add_argument('--no-backup', action='store_true')
+    ap.add_argument('--list-inbox', action='store_true', help='列出上传收件箱（默认只列待解析）')
+    ap.add_argument('--all-status', action='store_true', help='配合 --list-inbox：列出全部状态')
+    ap.add_argument('--inbox', default=None, help='处理指定 id 的上传记录')
+    ap.add_argument('--inbox-all', action='store_true', help='处理全部待解析的上传记录')
     args = ap.parse_args()
+
+    db_path = Path(args.db) if args.db else default_db_path()
+
+    if args.list_inbox:
+        if not db_path.exists():
+            raise SystemExit(f"数据库不存在：{db_path}")
+        rows = list_inbox(db_path, only_pending=not args.all_status)
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+
+    if args.inbox or args.inbox_all:
+        if not db_path.exists():
+            raise SystemExit(f"数据库不存在：{db_path}")
+        ids = [args.inbox] if args.inbox else [r['id'] for r in list_inbox(db_path, only_pending=True)]
+        if not ids:
+            print("收件箱没有待解析的上传。")
+            return
+        if not args.apply:
+            for uid in ids:
+                conn = sqlite3.connect(str(db_path))
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT i.*, c.title chapter_title, m.name material_name, p.name platform_name, s.name subject_name "
+                    "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
+                    "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id WHERE i.id=?", (uid,)
+                ).fetchone()
+                conn.close()
+                if not row:
+                    print(f"[{uid}] 找不到记录")
+                    continue
+                print(f"[dry-run] {uid} → {row['platform_name']} / {row['subject_name']} / {row['chapter_title']}  题目={row['question_file_name']}  答案={row['answer_file_name'] or '(无)'}")
+            print("dry-run：未写入数据库。确认无误后加 --apply 执行解析入库。")
+            return
+        data_root = db_path.parent
+        conn = sqlite3.connect(str(db_path), timeout=10.0)
+        conn.execute('PRAGMA busy_timeout = 10000')
+        backup_path = backup_db(conn, data_root) if not args.no_backup else None
+        conn.close()
+        if backup_path:
+            print(f"已备份数据库到：{backup_path}")
+        ok = 0
+        for uid in ids:
+            conn = sqlite3.connect(str(db_path), timeout=10.0)
+            conn.execute('PRAGMA busy_timeout = 10000')
+            ensure_schema_v2(conn)
+            conn.execute('PRAGMA foreign_keys = ON')
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                res = process_inbox_upload(conn, data_root, uid)
+                conn.commit()
+                ok += 1
+                print("已入库：" + json.dumps(res, ensure_ascii=False))
+            except Exception as e:
+                conn.rollback()
+                print(f"[{uid}] 处理失败（保持待解析，未改动该章数据）：{e}", file=sys.stderr)
+            finally:
+                conn.close()
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=10.0)
+            conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            conn.close()
+        except sqlite3.Error:
+            pass
+        print(f"收件箱处理完成：成功 {ok}/{len(ids)}")
+        if ok < len(ids):
+            sys.exit(1)
+        return
+
+    if not args.question_pdf or not args.answer_pdf or not args.material:
+        ap.error('整书模式需要 --question-pdf、--answer-pdf、--material；或使用 --list-inbox / --inbox-all / --inbox <id>')
 
     q_pdf = Path(args.question_pdf)
     a_pdf = Path(args.answer_pdf)
-    db_path = Path(args.db) if args.db else default_db_path()
     t0 = time.time()
     book = extract_book(q_pdf, a_pdf)
-    total_single = sum(1 for c in book for q in c['questions'] if q['kind'] == 'single_choice')
-    total_multi = sum(1 for c in book for q in c['questions'] if q['kind'] == 'multiple_choice')
-    print(f"解析完成：{len(book)} 章，{total_single + total_multi} 题（单选 {total_single} / 多选 {total_multi}），耗时 {time.time() - t0:.1f}s")
+    counts = {k: sum(1 for c in book for q in c['questions'] if q['kind'] == k) for k in KIND_LABELS}
+    total = sum(counts.values())
+    print(f"解析完成：{len(book)} 章，{total} 题（单选 {counts['single_choice']} / 多选 {counts['multiple_choice']} / "
+          f"计算分析 {counts['calculation']} / 综合 {counts['comprehensive']}），耗时 {time.time() - t0:.1f}s")
     print(f"数据库：{db_path}（存在={db_path.exists()}）")
     for ch in book:
-        print(f"  {ch['title']}  PDF p.{ch['page_start']}-{ch['page_end']}  答案 p.{ch['answer_page_start']}-{ch['answer_page_end']}  {len(ch['questions'])} 题")
+        cc = {k: sum(1 for q in ch['questions'] if q['kind'] == k) for k in KIND_LABELS}
+        print(f"  {ch['title']}  PDF p.{ch['page_start']}-{ch['page_end']}  答案 p.{ch['answer_page_start']}-{ch['answer_page_end']}  "
+              f"{len(ch['questions'])} 题（单选 {cc['single_choice']} / 多选 {cc['multiple_choice']} / 计算分析 {cc['calculation']} / 综合 {cc['comprehensive']}）")
     if not args.apply:
         print("dry-run：未写入数据库。确认无误后加 --apply 执行写入。")
         return

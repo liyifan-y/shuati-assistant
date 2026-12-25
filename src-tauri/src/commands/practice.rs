@@ -14,9 +14,21 @@ pub fn get_next_question(state: Ctx<'_>, session_id: String) -> AppResult<Option
 }
 
 #[tauri::command]
-pub fn submit_answer(state: Ctx<'_>, session_id: String, question_id: String, selected_keys: Vec<String>) -> AppResult<GradeResult> {
+pub fn submit_answer(
+    state: Ctx<'_>,
+    session_id: String,
+    question_id: String,
+    selected_keys: Vec<String>,
+    self_correct: Option<bool>,
+    user_answer: Option<String>,
+) -> AppResult<GradeResult> {
     let _ = crate::services::backup_service::auto_backup(&state, "before_attempt");
-    practice_service::submit_answer(&state, &session_id, &question_id, &selected_keys)
+    practice_service::submit_answer(&state, &session_id, &question_id, &selected_keys, self_correct, user_answer.as_deref())
+}
+
+#[tauri::command]
+pub fn get_session_sheet(state: Ctx<'_>, session_id: String) -> AppResult<Vec<SheetItemDto>> {
+    practice_service::get_session_sheet(&state, &session_id)
 }
 
 #[tauri::command]

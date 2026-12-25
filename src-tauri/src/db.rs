@@ -7,7 +7,10 @@ use std::path::Path;
 use crate::domain::{new_id, now_utc, DEFAULT_PLATFORMS, DEFAULT_SUBJECTS};
 use crate::error::{AppError, AppResult};
 
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_initial.sql"))];
+pub const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_initial.sql")),
+    (2, include_str!("../migrations/0002_subjective_inbox.sql")),
+];
 
 /// 当前代码支持的最高 schema 版本
 pub fn latest_schema_version() -> i64 {
@@ -77,14 +80,32 @@ pub fn run_migrations(conn: &mut Connection, migrations: &[(i64, &str)]) -> AppR
         if applied.is_some() {
             continue;
         }
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)
-            .map_err(|e| AppError::new("migration_failed", format!("数据库迁移 v{version} 执行失败，已回滚：{e}")))?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
-            params![version, now_utc()],
-        )?;
-        tx.commit()?;
+        // 表重建类迁移（如修改 CHECK 约束）需要在事务外关闭外键约束，提交前执行 foreign_key_check。
+        conn.pragma_update(None, "foreign_keys", "OFF")?;
+        let result = (|| -> AppResult<()> {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)
+                .map_err(|e| AppError::new("migration_failed", format!("数据库迁移 v{version} 执行失败，已回滚：{e}")))?;
+            {
+                let mut stmt = tx.prepare("PRAGMA foreign_key_check")?;
+                let mut rows = stmt.query([])?;
+                if let Some(row) = rows.next()? {
+                    let table: String = row.get(0)?;
+                    return Err(AppError::new(
+                        "migration_failed",
+                        format!("数据库迁移 v{version} 执行后外键校验失败（表 {table}），已回滚"),
+                    ));
+                }
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+                params![version, now_utc()],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        result?;
     }
     Ok(())
 }
@@ -177,6 +198,86 @@ mod tests {
         seed_defaults(&conn).unwrap();
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn upgrade_v1_to_v2_keeps_question_children_and_allows_new_kinds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        run_migrations(&mut conn, &MIGRATIONS[..1]).unwrap();
+        let now = now_utc();
+        conn.execute(
+            "INSERT INTO platforms(id,name,sort_index,created_at,updated_at) VALUES ('p1','平台',0,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO subjects(id,name,sort_index,created_at,updated_at) VALUES ('s1','科目',0,?1,?1)", params![now]).unwrap();
+        conn.execute(
+            "INSERT INTO materials(id,platform_id,subject_id,name,sort_index,created_at,updated_at) VALUES ('m1','p1','s1','资料',0,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chapters(id,material_id,title,page_start,page_end,sort_index,created_at,updated_at) VALUES ('c1','m1','第一章',1,2,0,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO questions(id,chapter_id,display_no,kind,stem,correct_keys_json,explanation,review_status,warnings_json,sort_index,revision,origin,created_at,updated_at)
+             VALUES ('q1','c1','1.1','single_choice','题干','[\"A\"]','解析','confirmed','[]',0,0,'ai',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO question_options(question_id,key,text,sort_index) VALUES ('q1','A','选项 A',0)", []).unwrap();
+        conn.execute(
+            "INSERT INTO source_documents(id,material_id,role,file_name,stored_rel_path,sha256,byte_size,page_count,created_at,updated_at) VALUES ('src1','m1','question','a.pdf','sources/x/a.pdf','hash',10,1,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO question_sources(id,question_id,source_id,role,page_start,page_end,origin,created_at) VALUES ('x','q1','src1','question',1,1,'ai',?1)", params![now]).unwrap();
+        let session_sql = "INSERT INTO practice_sessions(id,mode,filter_json,question_ids_json,status,current_index,created_at,updated_at) VALUES ('sess','practice','{}','[\"q1\"]','completed',0,?1,?1)";
+        conn.execute(session_sql, params![now]).unwrap();
+        conn.execute(
+            "INSERT INTO attempts(id,session_id,question_id,selected_keys_json,is_correct,question_revision,answered_at) VALUES ('a1','sess','q1','[\"A\"]',1,0,?1)",
+            params![now],
+        )
+        .unwrap();
+
+        run_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 2);
+        // 题目、选项、来源、作答全部保留
+        let qn: i64 = conn.query_row("SELECT COUNT(*) FROM questions WHERE id='q1'", [], |r| r.get(0)).unwrap();
+        let on: i64 = conn.query_row("SELECT COUNT(*) FROM question_options WHERE question_id='q1'", [], |r| r.get(0)).unwrap();
+        let sn: i64 = conn.query_row("SELECT COUNT(*) FROM question_sources WHERE question_id='q1'", [], |r| r.get(0)).unwrap();
+        let an: i64 = conn.query_row("SELECT COUNT(*) FROM attempts WHERE id='a1' AND user_answer IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!((qn, on, sn, an), (1, 1, 1, 1));
+        // 新类型可写入，旧 CHECK 不再拦截
+        conn.execute(
+            "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q2','c1','1.2','calculation','计算题',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q3','c1','1.3','comprehensive','综合题',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        // 非法类型仍被拒绝
+        assert!(conn
+            .execute(
+                "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q4','c1','1.4','essay','作文',?1,?1)",
+                params![now],
+            )
+            .is_err());
+        // 外键仍然生效
+        assert!(conn
+            .execute(
+                "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q5','no-such-chapter','1.5','single_choice','x',?1,?1)",
+                params![now],
+            )
+            .is_err());
+        let inbox: i64 = conn.query_row("SELECT COUNT(*) FROM inbox_uploads", [], |r| r.get(0)).unwrap();
+        assert_eq!(inbox, 0);
     }
 
     #[test]

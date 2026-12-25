@@ -27,7 +27,17 @@ export function shortHash(hash: string | null | undefined, len = 10): string {
 export const KIND_LABELS: Record<QuestionKind, string> = {
   single_choice: '单选题',
   multiple_choice: '多选题',
+  calculation: '计算分析题',
+  comprehensive: '综合题',
   unsupported: '非客观题',
+};
+
+export const KIND_BADGES: Record<QuestionKind, string> = {
+  single_choice: 'badge-blue',
+  multiple_choice: 'badge-blue',
+  calculation: 'badge-amber',
+  comprehensive: 'badge-amber',
+  unsupported: 'badge-gray',
 };
 
 export const STATUS_LABELS: Record<ReviewStatus, string> = {
