@@ -596,6 +596,7 @@ h4 {
   background: transparent;
   cursor: pointer;
   width: 18px;
+  flex: 0 0 18px;
   padding: 0;
   color: var(--text-3);
   font-size: 11px;
@@ -615,6 +616,13 @@ h4 {
 
 .tree-subject {
   padding-left: 16px;
+}
+
+/* 没有章节的科目：占位保持与有折叠箭头的科目对齐 */
+.tree-toggle-placeholder {
+  display: inline-block;
+  width: 18px;
+  flex: 0 0 18px;
 }
 
 /* 目录内联新建行（科目下「＋章节」等）：输入框占满剩余宽度，避免被 width:100% 的其它控件挤成 0 宽 */
@@ -678,6 +686,12 @@ h4 {
   flex: 0 0 auto;
   color: var(--primary);
   white-space: nowrap;
+}
+
+/* 悬停出现行内操作按钮时，「＋章节」固定在最右侧（不被两个 auto 外边距挤到中间） */
+.tree-subject:hover .add-chapter-btn,
+.tree-subject:focus-within .add-chapter-btn {
+  margin-left: 2px;
 }
 
 .tree-subject .add-chapter-btn:hover {

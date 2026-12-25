@@ -302,8 +302,9 @@ export default function SettingsPage() {
       <div className="card">
         <div className="card-title">关于</div>
         <div className="small muted">
-          <div>CPA 本地刷题 v{info.appVersion} · {info.platform}</div>
+          <div>综合刷题助手 v{info.appVersion} · {info.platform}</div>
           <div className="mt-8">纯本地单机：无账号、无云同步、无遥测、无自动更新；全部功能离线可用。</div>
+          <div className="mt-8">多考试通用：不限于注会，任何考试都可以在「题库」页用「＋平台」「＋科目」建立自己的分类（例如 粉笔 → 行测 → 言语理解）。</div>
           <div className="mt-8">原 PDF 与上传的题目/答案 PDF 只保存在本机数据目录；题目由助手解析入库，不经过在线模型。</div>
         </div>
       </div>

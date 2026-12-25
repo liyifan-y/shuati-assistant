@@ -1,8 +1,8 @@
 {
   "name": "cpa-study",
   "private": true,
-  "version": "0.1.0",
-  "description": "CPA 本地刷题桌面软件（纯本地、离线可用）",
+  "version": "0.2.0",
+  "description": "综合刷题助手桌面软件（多考试通用、纯本地离线可用）",
   "type": "module",
   "scripts": {
     "dev": "vite",

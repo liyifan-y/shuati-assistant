@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
 import { makeAppValue, renderWithApp, sampleTree } from './helpers';
+import { AppContext } from '../src/app/AppContext';
 
 vi.mock('../src/shared/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/shared/api')>();
@@ -141,6 +142,76 @@ describe('CatalogPage（题库目录）', () => {
     await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_subject', { id: 's1' }));
     expect(confirmSpy).toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  it('科目可以收起/展开章节：点科目名或箭头都能折叠，收起后章节隐藏', async () => {
+    callMock.mockReset();
+    renderWithApp(<CatalogPage />, makeAppValue(sampleTree()));
+    const tree = screen.getByRole('tree', { name: '题库目录' });
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
+    // 有章节的科目带折叠箭头
+    const collapseBtn = screen.getByRole('button', { name: '收起科目 会计' });
+    expect(collapseBtn).toBeInTheDocument();
+
+    await userEvent.click(within(tree).getByText('会计'));
+    await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
+    expect(screen.getByRole('button', { name: '展开科目 会计' })).toBeInTheDocument();
+    // 收起只是隐藏，计数仍在（平台行与科目行各一个「1 章」）
+    expect(within(tree).getAllByText('1 章').length).toBeGreaterThanOrEqual(2);
+
+    // 用箭头按钮再展开
+    await userEvent.click(screen.getByRole('button', { name: '展开科目 会计' }));
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
+  });
+
+  it('平台全部收起后，目录刷新不会把用户手动收起的平台重新展开', async () => {
+    callMock.mockReset();
+    const first = makeAppValue(sampleTree());
+    const { rerender } = renderWithApp(<CatalogPage />, first);
+    const tree = screen.getByRole('tree', { name: '题库目录' });
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '收起平台 斯尔' }));
+    await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
+    // 模拟 reloadTree：同一个已挂载页面收到新的树对象（新引用）
+    const fresh = makeAppValue(sampleTree());
+    rerender(
+      <AppContext.Provider value={fresh}>
+        <CatalogPage />
+      </AppContext.Provider>,
+    );
+    // 仍保持收起，不会被自动展开
+    await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
+    expect(screen.queryByRole('button', { name: '收起科目 会计' })).toBeNull();
+  });
+
+  it('两个平台都展开时，＋章节只出现在所点的那个平台科目下，并建到该平台', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'create_chapter_entry') {
+        return { id: 'ch9', materialId: 'm9', title: '第一章 总论', pageStart: 1, pageEnd: 1, sortIndex: 0 } as never;
+      }
+      return null as never;
+    });
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    // 展开东奥（p2）
+    await userEvent.click(await screen.findByRole('button', { name: '展开平台 东奥' }));
+    // 两个平台下各有一个「会计」，点击东奥的＋章节
+    await userEvent.click(screen.getByRole('button', { name: '在 东奥 / 会计 下新建章节' }));
+    // 只出现一个新建输入框（不会同时出现在斯尔的会计下）
+    const inputs = await screen.findAllByLabelText('新章节名称');
+    expect(inputs).toHaveLength(1);
+    await userEvent.type(inputs[0], '第一章 总论');
+    // 预览显示的是东奥
+    expect(screen.getByText('东奥 / 会计 / 第一章 总论')).toBeInTheDocument();
+    expect(screen.queryByText('斯尔 / 会计 / 第一章 总论')).toBeNull();
+    fireEvent.keyDown(inputs[0], { key: 'Enter' });
+    await waitFor(() =>
+      expect(callMock).toHaveBeenCalledWith('create_chapter_entry', { platformId: 'p2', subjectId: 's1', title: '第一章 总论' }),
+    );
+    // 表单关闭，且只调用了一次
+    await waitFor(() => expect(screen.queryByLabelText('新章节名称')).toBeNull());
+    expect(callMock.mock.calls.filter(([n]) => n === 'create_chapter_entry')).toHaveLength(1);
   });
 
   it('后端校验错误通过 toast 提示（新建平台）', async () => {

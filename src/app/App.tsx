@@ -27,10 +27,10 @@ export default function App() {
       <div className="app-shell">
         <aside className="sidebar">
           <div className="brand">
-            <div className="brand-logo">CPA</div>
+            <div className="brand-logo">题</div>
             <div>
-              <div className="brand-title">本地刷题</div>
-              <div className="brand-sub">纯本地 · 离线可用</div>
+              <div className="brand-title">综合刷题助手</div>
+              <div className="brand-sub">纯本地 · 多考试通用</div>
             </div>
           </div>
           <nav className="nav" aria-label="主导航">

@@ -1,4 +1,4 @@
-//! CPA 本地刷题桌面软件 —— 核心库与 Tauri 启动入口。
+//! 综合刷题助手桌面软件 —— 核心库与 Tauri 启动入口。
 //! 业务逻辑全部位于不依赖 Tauri 的模块中（domain / repositories / services / providers），
 //! commands 仅为有边界的前端 IPC 适配层。
 
@@ -103,5 +103,5 @@ pub fn run() {
             commands::backup::restore_backup,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running CPA Study");
+        .expect("error while running 综合刷题助手");
 }

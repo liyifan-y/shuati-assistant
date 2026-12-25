@@ -1,10 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { PlatformNode, SubjectNode } from '../../shared/contracts/domain';
 import UploadPanel from '../import/UploadPanel';
 
-type EditState = { kind: 'platform' | 'subject' | 'chapter'; id: string; value: string } | null;
+type EditState = { kind: 'platform' | 'subject' | 'chapter'; id: string; platformId?: string; value: string } | null;
+/** 正在新建章节的目标：平台 + 科目（科目在所有平台间共用同一套 id，必须连同平台一起区分） */
+type AddChapterTarget = { platformId: string; subjectId: string };
+
+/** 科目折叠状态按「平台:科目」记录，互不影响 */
+const subjectKey = (platformId: string, subjectId: string) => `${platformId}:${subjectId}`;
 
 /** 把某科目下的所有章节摊平：目录按 平台 → 科目 → 章节 展示，资料层由程序内部维护、不在界面露出 */
 function chaptersOfSubject(s: SubjectNode) {
@@ -19,16 +24,19 @@ export default function CatalogPage() {
   const app = useApp();
   const { tree, reloadTree, toast, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter } = app;
   const [expandedPlatforms, setExpandedPlatforms] = useState<Set<string>>(new Set());
+  const [collapsedSubjects, setCollapsedSubjects] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<EditState>(null);
   const [adding, setAdding] = useState<'platform' | 'subject' | null>(null);
   const [addingName, setAddingName] = useState('');
-  const [addingChapterFor, setAddingChapterFor] = useState<string | null>(null);
+  const [addingChapterFor, setAddingChapterFor] = useState<AddChapterTarget | null>(null);
   const [newChapterTitle, setNewChapterTitle] = useState('');
   const [busy, setBusy] = useState(false);
+  // 只在首次拿到目录树时自动展开有章节的平台；之后用户手动折叠（哪怕全部收起）不会被重新展开
+  const didInitExpand = useRef(false);
 
-  // 首次加载时默认展开有章节的平台
   useEffect(() => {
-    if (!tree) return;
+    if (!tree || didInitExpand.current) return;
+    didInitExpand.current = true;
     setExpandedPlatforms((prev) => {
       if (prev.size > 0) return prev;
       const next = new Set(prev);
@@ -63,6 +71,37 @@ export default function CatalogPage() {
       else next.add(id);
       return next;
     });
+  };
+
+  const toggleSubject = (platformId: string, subjectId: string) => {
+    const key = subjectKey(platformId, subjectId);
+    setCollapsedSubjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const expandSubject = (platformId: string, subjectId: string) => {
+    const key = subjectKey(platformId, subjectId);
+    setCollapsedSubjects((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  };
+
+  /** 点击某平台的某科目「＋章节」：只在该平台该科目下展开新建表单（再次点击关闭） */
+  const openAddChapter = (platformId: string, subjectId: string) => {
+    if (addingChapterFor && addingChapterFor.platformId === platformId && addingChapterFor.subjectId === subjectId) {
+      setAddingChapterFor(null);
+      return;
+    }
+    setAddingChapterFor({ platformId, subjectId });
+    setNewChapterTitle('');
+    expandSubject(platformId, subjectId);
   };
 
   const commitEdit = async () => {
@@ -112,6 +151,7 @@ export default function CatalogPage() {
       setAddingChapterFor(null);
       setNewChapterTitle('');
       setExpandedPlatforms((prev) => new Set(prev).add(platformId));
+      expandSubject(platformId, subjectId);
       await reloadTree();
       toast('章节已创建，请在右侧上传该章题目与答案 PDF', 'success');
     } catch (e) {
@@ -183,7 +223,7 @@ export default function CatalogPage() {
       <div className="page-head">
         <div>
           <div className="page-title">题库</div>
-          <div className="page-sub">平台 → 科目 → 章节。在科目下新建章节，在右侧上传该章题目与答案 PDF，由助手解析入库后即可刷题。</div>
+          <div className="page-sub">平台 → 科目 → 章节，适用于任意考试。在科目下新建章节，在右侧上传该章题目与答案 PDF，由助手解析入库后即可刷题。</div>
         </div>
         <div className="row">
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => { setAdding('subject'); setAddingName(''); }}>
@@ -230,7 +270,7 @@ export default function CatalogPage() {
             <div className="tree" role="tree" aria-label="题库目录">
               {totalChapters === 0 && (
                 <div className="small muted" style={{ padding: '2px 6px 8px', lineHeight: 1.6 }}>
-                  还没有章节：点开平台，把鼠标移到科目上，点右侧「＋章节」新建，例如 斯尔 → 会计 → 第一章 总论。
+                  还没有章节：点开平台，把鼠标移到科目上，点右侧「＋章节」新建。其他考试也可以先点右上角「＋平台」「＋科目」建立分类，例如 斯尔 → 会计 → 第一章 总论，或 粉笔 → 行测 → 言语理解。
                 </div>
               )}
               {tree.platforms.map((p) => {
@@ -239,7 +279,13 @@ export default function CatalogPage() {
                 return (
                   <div key={p.id} className="tree-platform">
                     <div className="tree-row">
-                      <button type="button" className="tree-toggle" onClick={() => togglePlatform(p.id)} aria-label={expanded ? '折叠' : '展开'}>
+                      <button
+                        type="button"
+                        className="tree-toggle"
+                        onClick={() => togglePlatform(p.id)}
+                        aria-label={expanded ? `收起平台 ${p.name}` : `展开平台 ${p.name}`}
+                        aria-expanded={expanded}
+                      >
                         {expanded ? '▾' : '▸'}
                       </button>
                       {editing?.kind === 'platform' && editing.id === p.id ? (
@@ -274,23 +320,49 @@ export default function CatalogPage() {
                     {expanded &&
                       p.subjects.map((s) => {
                         const chapters = chaptersOfSubject(s);
+                        const key = subjectKey(p.id, s.id);
+                        const collapsed = collapsedSubjects.has(key);
+                        const addingHere =
+                          addingChapterFor !== null && addingChapterFor.platformId === p.id && addingChapterFor.subjectId === s.id;
                         return (
                           <div key={s.id}>
                             <div className="tree-row tree-subject">
-                              {editing?.kind === 'subject' && editing.id === s.id ? (
+                              {chapters.length > 0 ? (
+                                <button
+                                  type="button"
+                                  className="tree-toggle"
+                                  onClick={() => toggleSubject(p.id, s.id)}
+                                  aria-label={collapsed ? `展开科目 ${s.name}` : `收起科目 ${s.name}`}
+                                  aria-expanded={!collapsed}
+                                  title={collapsed ? '展开章节' : '收起章节'}
+                                >
+                                  {collapsed ? '▸' : '▾'}
+                                </button>
+                              ) : (
+                                <span className="tree-toggle-placeholder" aria-hidden="true" />
+                              )}
+                              {editing?.kind === 'subject' && editing.id === s.id && editing.platformId === p.id ? (
                                 editorInput
                               ) : (
                                 <span
                                   className="tree-label"
-                                  onDoubleClick={() => setEditing({ kind: 'subject', id: s.id, value: s.name })}
-                                  title="双击重命名科目"
+                                  onClick={() => {
+                                    if (chapters.length > 0) toggleSubject(p.id, s.id);
+                                  }}
+                                  onDoubleClick={() => setEditing({ kind: 'subject', id: s.id, platformId: p.id, value: s.name })}
+                                  title={chapters.length > 0 ? '单击收起/展开章节，双击重命名科目' : '双击重命名科目'}
                                 >
                                   {s.name}
                                 </span>
                               )}
                               <span className="tree-count">{chapters.length > 0 ? `${chapters.length} 章` : ''}</span>
                               <span className="row-actions">
-                                <button type="button" className="icon-btn" title="重命名科目" onClick={() => setEditing({ kind: 'subject', id: s.id, value: s.name })}>
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  title="重命名科目"
+                                  onClick={() => setEditing({ kind: 'subject', id: s.id, platformId: p.id, value: s.name })}
+                                >
                                   改名
                                 </button>
                                 <button type="button" className="icon-btn" title="科目上移" onClick={() => void moveInList('subject', subjectIds, s.id, -1)}>
@@ -307,16 +379,14 @@ export default function CatalogPage() {
                                 type="button"
                                 className="icon-btn add-chapter-btn"
                                 title="在此科目下新建章节"
-                                onClick={() => {
-                                  setAddingChapterFor(addingChapterFor === s.id ? null : s.id);
-                                  setNewChapterTitle('');
-                                }}
+                                aria-label={`在 ${p.name} / ${s.name} 下新建章节`}
+                                onClick={() => openAddChapter(p.id, s.id)}
                               >
                                 ＋章节
                               </button>
                             </div>
 
-                            {addingChapterFor === s.id && (
+                            {addingHere && (
                               <div className="tree-add-wrap subj">
                                 <div className="tree-add-material">
                                   <input
@@ -358,46 +428,47 @@ export default function CatalogPage() {
                               </div>
                             )}
 
-                            {chapters.map(({ chapter: ch, material: m }) => (
-                              <div key={ch.id} className={`tree-row tree-chapter ${chapterId === ch.id ? 'selected' : ''}`}>
-                                {editing?.kind === 'chapter' && editing.id === ch.id ? (
-                                  editorInput
-                                ) : (
-                                  <span
-                                    className="tree-label grow"
-                                    onClick={() => {
-                                      setChapterId(ch.id);
-                                      setMaterialId(m.id);
-                                    }}
-                                    onDoubleClick={() => setEditing({ kind: 'chapter', id: ch.id, value: ch.title })}
-                                    title={`p.${ch.pageStart}-${ch.pageEnd} · 题目 ${ch.questionCount}（已确认 ${ch.confirmedCount}）`}
-                                  >
-                                    {ch.title}
-                                  </span>
-                                )}
-                                <span className="tree-count" title={`已确认 ${ch.confirmedCount} / 共 ${ch.questionCount}`}>
-                                  {ch.questionCount > 0 ? `${ch.confirmedCount}/${ch.questionCount}` : `p.${ch.pageStart}-${ch.pageEnd}`}
-                                </span>
-                                {chapterId === ch.id && (
-                                  <span className="row-actions">
-                                    <button type="button" className="icon-btn" title="去改题（编辑答案与解析）" onClick={() => setView('editor')}>
-                                      改题
-                                    </button>
-                                    <button type="button" className="icon-btn" title="去刷这一章" onClick={() => setView('practice')}>
-                                      刷题
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="icon-btn"
-                                      title="删除章节"
-                                      onClick={() => void deleteChapter(ch.id, ch.title, m.id, m.chapters.length)}
+                            {!collapsed &&
+                              chapters.map(({ chapter: ch, material: m }) => (
+                                <div key={ch.id} className={`tree-row tree-chapter ${chapterId === ch.id ? 'selected' : ''}`}>
+                                  {editing?.kind === 'chapter' && editing.id === ch.id ? (
+                                    editorInput
+                                  ) : (
+                                    <span
+                                      className="tree-label grow"
+                                      onClick={() => {
+                                        setChapterId(ch.id);
+                                        setMaterialId(m.id);
+                                      }}
+                                      onDoubleClick={() => setEditing({ kind: 'chapter', id: ch.id, value: ch.title })}
+                                      title={`p.${ch.pageStart}-${ch.pageEnd} · 题目 ${ch.questionCount}（已确认 ${ch.confirmedCount}）`}
                                     >
-                                      删章
-                                    </button>
+                                      {ch.title}
+                                    </span>
+                                  )}
+                                  <span className="tree-count" title={`已确认 ${ch.confirmedCount} / 共 ${ch.questionCount}`}>
+                                    {ch.questionCount > 0 ? `${ch.confirmedCount}/${ch.questionCount}` : `p.${ch.pageStart}-${ch.pageEnd}`}
                                   </span>
-                                )}
-                              </div>
-                            ))}
+                                  {chapterId === ch.id && (
+                                    <span className="row-actions">
+                                      <button type="button" className="icon-btn" title="去改题（编辑答案与解析）" onClick={() => setView('editor')}>
+                                        改题
+                                      </button>
+                                      <button type="button" className="icon-btn" title="去刷这一章" onClick={() => setView('practice')}>
+                                        刷题
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        title="删除章节"
+                                        onClick={() => void deleteChapter(ch.id, ch.title, m.id, m.chapters.length)}
+                                      >
+                                        删章
+                                      </button>
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
                           </div>
                         );
                       })}

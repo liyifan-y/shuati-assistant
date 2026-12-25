@@ -1,7 +1,7 @@
 [package]
 name = "cpa-study"
-version = "0.1.0"
-description = "CPA 本地刷题桌面软件"
+version = "0.2.0"
+description = "综合刷题助手桌面软件（多考试通用、纯本地离线可用）"
 authors = ["cpa-study"]
 edition = "2021"
 rust-version = "1.77"

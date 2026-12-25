@@ -61,7 +61,7 @@ describe('App 应用壳', () => {
       return null as never;
     });
     render(<App />);
-    expect(screen.getByText('本地刷题')).toBeInTheDocument();
+    expect(screen.getByText('综合刷题助手')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: '主导航' });
     const navButtons = within(nav).getAllByRole('button');
     expect(navButtons.map((b) => b.querySelector('.nav-label')?.textContent)).toEqual(['题库', '改题', '刷题', '统计', '设置']);
