@@ -14,7 +14,7 @@
 
 | 项 | 路径 / 值 |
 |---|---|
-| 随包附带（任何电脑） | `<安装目录>\docs\助手入库SOP.md`、`<安装目录>\docs\上手指南.md`、`<安装目录>\scripts\ingest_siyer_bank.py`（安装版默认装在 `%LOCALAPPDATA%\Programs\综合刷题助手`，便携版就是 exe 所在文件夹） |
+| 随包附带（任何电脑） | `<安装目录>\docs\助手入库SOP.md`、`<安装目录>\docs\上手指南.md`、`<安装目录>\scripts\ingest_siyer_bank.py`（安装版默认装在 `%LOCALAPPDATA%\综合刷题助手`，安装时也可改目录；便携版就是 exe 所在文件夹） |
 | 工程目录（本机开发） | `D:\workbudy结果\CPA刷题桌面软件` |
 | 入库脚本 | 本机 `D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py`；别人电脑用 `<安装目录>\scripts\ingest_siyer_bank.py` |
 | 带 PyMuPDF 的 Python | 本机 `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe`；别人电脑需要 Python 3 且 `pip install pymupdf`（`import fitz` 可用），没有 Python 时先安装或请提供安装包的人用其环境入库 |
