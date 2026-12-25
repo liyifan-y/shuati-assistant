@@ -8,7 +8,7 @@ set -euo pipefail
 SRC="/d/workbudy结果/CPA刷题桌面软件"
 DST="/d/cpa-build"
 
-mkdir -p "$DST/dist" "$DST/src-tauri" "$DST/tests/fixtures" "$DST/worker/ocr/src" "$DST/worker/ocr/protocol" "$DST/worker/ocr/packaging"
+mkdir -p "$DST/dist" "$DST/src-tauri" "$DST/tests/fixtures" "$DST/worker/ocr/src" "$DST/worker/ocr/protocol" "$DST/worker/ocr/packaging" "$DST/docs" "$DST/scripts"
 
 if [ -d "$SRC/dist" ]; then
   rm -rf "$DST/dist"
@@ -16,6 +16,10 @@ if [ -d "$SRC/dist" ]; then
   cp -r "$SRC/dist/." "$DST/dist/"
 fi
 cp -r "$SRC/src-tauri/." "$DST/src-tauri/"
+# 随安装包 / 便携目录附带的说明文档与入库脚本（tauri.conf.json bundle.resources 引用，供别人安装后按 SOP 入库）
+cp "$SRC/docs/助手入库SOP.md" "$DST/docs/助手入库SOP.md"
+cp "$SRC/docs/上手指南.md" "$DST/docs/上手指南.md"
+cp "$SRC/scripts/ingest_siyer_bank.py" "$DST/scripts/ingest_siyer_bank.py"
 cp -r "$SRC/tests/fixtures/." "$DST/tests/fixtures/"
 cp -r "$SRC/worker/ocr/src/." "$DST/worker/ocr/src/"
 cp -r "$SRC/worker/ocr/protocol/." "$DST/worker/ocr/protocol/"
@@ -29,7 +33,7 @@ cat > "$DST/package.json" <<'JSON'
 {
   "name": "cpa-study-build",
   "private": true,
-  "version": "0.3.3",
+  "version": "0.3.4",
   "scripts": {
     "build": "node -e \"console.log('frontend already built in source dir')\""
   }

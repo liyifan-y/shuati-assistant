@@ -5,16 +5,19 @@
 ## 0. 角色与分工
 
 - **桌面软件（综合刷题助手）**：管理目录、把用户选好的 PDF 上传到「收件箱」（`inbox_uploads` 表）、刷题 / 改题 / 答题卡 / 统计 / 备份恢复。软件**没有内置 AI**。
-- **助手**：就是用户在 WorkBuddy 对话里说话的对象（你）。你在这台电脑上运行本工程的解析脚本，把收件箱里的 PDF 解析成「学科 → 平台 → 科目 → 章节 → 题目 + 答案 + 解析」写进本机题库。用户不用自己做命令行操作。
+- **助手**：就是用户在 WorkBuddy 对话里说话的对象（你）。你在这台电脑上运行解析脚本（随安装包附带在 `<安装目录>\scripts\ingest_siyer_bank.py`；开发机上在工程目录 `scripts\ingest_siyer_bank.py`），把收件箱里的 PDF 解析成「学科 → 平台 → 科目 → 章节 → 题目 + 答案 + 解析」写进本机题库。用户不用自己做命令行操作。
 - **用户只需要**：在软件里上传 PDF，然后在对话里发一句话（见第 2 节模板）。
 
-## 1. 固定路径与本机环境
+## 1. 路径与环境
+
+> **给别人安装的电脑**：软件安装包（和便携版目录）里自带 `docs\助手入库SOP.md`（就是本文件）、`docs\上手指南.md` 和 `scripts\ingest_siyer_bank.py`，都在安装目录下。下表中带「本机」的是当前开发机的实际路径；换电脑后把「工程目录 / 入库脚本」换成**安装目录**下的 `scripts\ingest_siyer_bank.py`，Python 用那台电脑上装了 PyMuPDF 的 Python 即可。数据目录始终以 `root.json` 为准。
 
 | 项 | 路径 / 值 |
 |---|---|
-| 工程目录 | `D:\workbudy结果\CPA刷题桌面软件` |
-| 入库脚本 | `D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py` |
-| 带 PyMuPDF 的 Python | `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe` |
+| 随包附带（任何电脑） | `<安装目录>\docs\助手入库SOP.md`、`<安装目录>\docs\上手指南.md`、`<安装目录>\scripts\ingest_siyer_bank.py`（安装版默认装在 `%LOCALAPPDATA%\Programs\综合刷题助手`，便携版就是 exe 所在文件夹） |
+| 工程目录（本机开发） | `D:\workbudy结果\CPA刷题桌面软件` |
+| 入库脚本 | 本机 `D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py`；别人电脑用 `<安装目录>\scripts\ingest_siyer_bank.py` |
+| 带 PyMuPDF 的 Python | 本机 `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe`；别人电脑需要 Python 3 且 `pip install pymupdf`（`import fitz` 可用），没有 Python 时先安装或请提供安装包的人用其环境入库 |
 | 题库数据目录 | 由 `%APPDATA%\com.cpastudy.desktop\root.json` 的 `dataRoot` 指定，本机当前为 `D:\我的项目本地的\刷题题库汇总`（2026-12-25 15:48 从 `D:\课程\CPA\cpa刷题` 在设置里迁移过去；`cpa-study.db`、`sources/`、`inbox/`、`backups/`） |
 | 备份目录 | `<dataRoot>\backups\`（每次写入前脚本自动 `VACUUM INTO` 生成 `cpa-direct-import-<时间>.db`） |
 
@@ -28,15 +31,15 @@
    - 每个平台拥有**自己独立的科目列表**：斯尔下的「税法」与东奥下的「税法」互不影响。
 2. 在左侧目录点科目名或章节名（或在右侧直接选）→ 上传面板 **① 目标科目 → ② 目标章节** → 选题目 PDF 与答案 PDF → 「上传到收件箱」，记录显示「待解析」。
    - **整本书（新科目）**：该科目下还没有任何题目时，② 里默认选中「整本科目（按 PDF 里的「第X章」自动分章入库）」，直接上传整本题目册 + 答案册即可。软件会自动建占位章节「整本上传（待解析）」，助手入库时按整书拆章并删掉占位（见 4.3）。已有题目的科目没有「整本科目」选项，只能按章上传。
-3. 换到**新的对话**（或本对话）发下面这句：
+3. 换到**新的对话**（或本对话）发下面这句（路径换成实际安装目录；本机开发目录为 `D:\workbudy结果\CPA刷题桌面软件\docs\助手入库SOP.md`）：
 
 ```text
-请阅读 D:\workbudy结果\CPA刷题桌面软件\docs\助手入库SOP.md，然后按里面的流程处理收件箱里待解析的资料。
+请阅读 <安装目录>\docs\助手入库SOP.md，然后按里面的流程处理收件箱里待解析的资料。
 ```
 
 ## 3. 助手标准流程
 
-先设好命令别名（PowerShell 或 bash 均可；以下是 PowerShell）：
+先设好命令别名（PowerShell 或 bash 均可；以下是 PowerShell。别人电脑把 `$PY` 换成带 PyMuPDF 的 Python，`$S` 换成 `<安装目录>\scripts\ingest_siyer_bank.py`；路径有空格时加引号）：
 
 ```powershell
 $PY = "C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
