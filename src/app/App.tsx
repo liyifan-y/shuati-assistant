@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import logoDark from '../assets/logo-dark.png';
 import { AppContext, ToastHost, useAppState, type ViewKey } from './AppContext';
 import CatalogPage from '../features/catalog/CatalogPage';
 import QuestionEditPage from '../features/editor/QuestionEditPage';
@@ -27,11 +28,8 @@ export default function App() {
       <div className="app-shell">
         <aside className="sidebar">
           <div className="brand">
-            <div className="brand-logo">题</div>
-            <div>
-              <div className="brand-title">综合刷题助手</div>
-              <div className="brand-sub">纯本地 · 多考试通用</div>
-            </div>
+            <img className="brand-logo-full" src={logoDark} alt="综合刷题助手" />
+            <div className="brand-sub">纯本地 · 多考试通用</div>
           </div>
           <nav className="nav" aria-label="主导航">
             {NAV_ITEMS.map((item) => (

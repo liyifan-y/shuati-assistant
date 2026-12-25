@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import logoLight from '../../assets/logo-light.png';
 import { useApp } from '../../app/AppContext';
 import Modal from '../../components/Modal';
 import { call, errorMessage } from '../../shared/api';
@@ -301,6 +302,7 @@ export default function SettingsPage() {
 
       <div className="card">
         <div className="card-title">关于</div>
+        <img className="about-logo" src={logoLight} alt="" aria-hidden="true" />
         <div className="small muted">
           <div>综合刷题助手 v{info.appVersion} · {info.platform}</div>
           <div className="mt-8">纯本地单机：无账号、无云同步、无遥测、无自动更新；全部功能离线可用。</div>

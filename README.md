@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.png">
+  <img src="docs/images/logo-light.png" alt="综合刷题助手" width="380">
+</picture>
+
 # 综合刷题助手（Windows x64 · 纯本地 · 多考试通用）
 
 1. 启动：双击安装后的「综合刷题助手」（或 `release/` 下的免安装版 `综合刷题助手.exe`，需与 `ocr/`、`WebView2Loader.dll` 同目录）；全部功能离线可用，不需要 API Key。
