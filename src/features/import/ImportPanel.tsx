@@ -4,7 +4,7 @@ import { useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { PreflightReport, SourceDocumentDto, SourceRole } from '../../shared/contracts/domain';
 import { DOC_TYPE_LABELS, ROLE_LABELS, shortHash, warningLabel } from '../../shared/format';
-import { findMaterialInTree } from '../../app/AppContext';
+import { findChapterInTree, findMaterialInTree } from '../../app/AppContext';
 import ChapterRangeEditor from './ChapterRangeEditor';
 import OcrQualityPanel from './OcrQualityPanel';
 
@@ -14,6 +14,8 @@ const DOC_BADGE: Record<string, string> = { text: 'badge-green', scanned: 'badge
 export default function ImportPanel() {
   const { tree, materialId, reloadTree, toast, setView, setChapterId, chapterId } = useApp();
   const material = useMemo(() => findMaterialInTree(tree, materialId), [tree, materialId]);
+  const chapterFound = useMemo(() => findChapterInTree(tree, chapterId), [tree, chapterId]);
+  const currentChapter = chapterFound && material && chapterFound.material.id === material.id ? chapterFound.chapter : null;
   const breadcrumb = useMemo(() => {
     if (!tree || !materialId) return null;
     for (const p of tree.platforms) {
@@ -81,6 +83,24 @@ export default function ImportPanel() {
     [reloadTree, toast],
   );
 
+  // 新建章节默认范围是占位 1–1：首次导入题目册/混排 PDF 后，按 PDF 总页数自动设为 1–N（仍可在切章里修改）
+  const autoSyncSingleChapter = useCallback(
+    async (sourceId: string, pageCount: number) => {
+      if (!material || pageCount <= 0) return;
+      if (material.chapters.length !== 1) return;
+      const ch = material.chapters[0];
+      if (!(ch.pageStart === 1 && ch.pageEnd === 1 && pageCount > 1)) return;
+      try {
+        await call('save_chapter_ranges', { sourceId, ranges: [{ title: ch.title, pageStart: 1, pageEnd: pageCount }] });
+        await reloadTree();
+        toast(`已按 PDF 页数把「${ch.title}」的范围设为第 1–${pageCount} 页，可在下方「切章」中修改`, 'info');
+      } catch (e) {
+        toast(`自动设置章节页码范围失败：${errorMessage(e)}`, 'error');
+      }
+    },
+    [material, reloadTree, toast],
+  );
+
   const doImport = async (role: SourceRole) => {
     if (!materialId) return;
     let picked: string | string[] | null = null;
@@ -100,6 +120,7 @@ export default function ImportPanel() {
       if (src.role !== 'answer') setChapterSourceId(src.id);
       toast(`已导入「${src.fileName}」：${src.pageCount} 页，${DOC_TYPE_LABELS[src.documentType]}`, 'success');
       await doPreflight(src.id, true);
+      if (src.role !== 'answer') await autoSyncSingleChapter(src.id, src.pageCount);
       if (src.documentType !== 'text') setShowOcr(true);
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -123,9 +144,9 @@ export default function ImportPanel() {
     return (
       <div className="card">
         <div className="empty">
-          <div className="empty-title">从左侧选择一本资料</div>
-          <div>还没有资料？在左侧展开平台，点击「＋资料」新建，例如：平台「斯尔」→ 科目「会计」→ 资料「打好基础」。</div>
-          <div className="mt-8 small">然后在这里导入题目册（必需）与答案册（可选、可后补），预检并切章。</div>
+          <div className="empty-title">从左侧选择一个章节</div>
+          <div>还没有章节？在左侧展开平台，把鼠标移到科目（如 会计）上，点右侧「＋章节」新建，例如：斯尔 → 会计 → 第一章 总论。</div>
+          <div className="mt-8 small">选中章节后在这里导入题目册（必需）与答案册（可选、可后补）；导入完成后即可 AI 解析。</div>
         </div>
       </div>
     );
@@ -148,10 +169,11 @@ export default function ImportPanel() {
               {breadcrumb ? `${breadcrumb.platform} / ${breadcrumb.subject}` : ''}
             </div>
             <div className="page-title" style={{ fontSize: 18 }}>
-              {material.name}
+              {currentChapter ? currentChapter.title : material.name}
             </div>
             <div className="small muted mt-8">
-              {sources.length} 个 PDF · {chapterCount} 个章节 · 题目 {questionTotal}（已确认 {confirmedTotal}）
+              {sources.length} 个 PDF · 题目 {questionTotal}（已确认 {confirmedTotal}）
+              {currentChapter ? ` · 本章 p.${currentChapter.pageStart}–${currentChapter.pageEnd}` : chapterCount > 0 ? ` · ${chapterCount} 个章节` : ''}
             </div>
           </div>
           <div className="row row-wrap">
@@ -181,7 +203,9 @@ export default function ImportPanel() {
         </div>
 
         {sources.length === 0 && (
-          <div className="small muted">尚未导入 PDF。文件会复制到数据目录的 sources/ 下并记录 SHA-256，原始路径变动不会失联；原 PDF 只保存在本机。</div>
+          <div className="small muted">
+            尚未导入 PDF。导入题目册后会自动预检，并按 PDF 页数把本章节范围设为第 1 页到最后一页（可在下方「切章」中修改）。文件只保存在本机数据目录，原 PDF 移动位置也不受影响。
+          </div>
         )}
         {sources.map((s) => {
           const rep = reportOf(s);

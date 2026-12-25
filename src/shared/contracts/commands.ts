@@ -65,6 +65,7 @@ export interface CommandMap {
   move_material: { args: { id: string; platformId: string; subjectId: string }; result: MaterialDto };
   delete_material: { args: { id: string }; result: null };
   rename_chapter: { args: { id: string; title: string }; result: ChapterDto };
+  create_chapter_entry: { args: { platformId: string; subjectId: string; title: string }; result: ChapterDto };
   delete_chapter: { args: { id: string }; result: null };
 
   // ---- 导入 / 预检 / 切章 ----
@@ -172,6 +173,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'move_material',
   'delete_material',
   'rename_chapter',
+  'create_chapter_entry',
   'delete_chapter',
   'import_source',
   'preflight_source',

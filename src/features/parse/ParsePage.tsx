@@ -217,7 +217,7 @@ export default function ParsePage() {
     );
   }
 
-  const { chapter, material } = found;
+  const { chapter } = found;
   const progressPct = job && job.totalBlocks > 0 ? Math.round(((job.completedBlocks + job.failedBlocks) / job.totalBlocks) * 100) : 0;
 
   return (
@@ -226,7 +226,7 @@ export default function ParsePage() {
         <div>
           <div className="page-title">AI 解析 · {chapter.title}</div>
           <div className="page-sub">
-            {material.name} · 题目册 p.{chapter.pageStart}–{chapter.pageEnd} · 已有题目 {chapter.questionCount}（已确认 {chapter.confirmedCount} / 标疑 {chapter.flaggedCount}）
+            题目册 p.{chapter.pageStart}–{chapter.pageEnd} · 已有题目 {chapter.questionCount}（已确认 {chapter.confirmedCount} / 标疑 {chapter.flaggedCount}）
           </div>
         </div>
         <div className="row">

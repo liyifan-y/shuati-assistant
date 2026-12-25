@@ -68,6 +68,12 @@ pub fn delete_material(state: Ctx<'_>, id: String) -> AppResult<()> {
     state.with_db(|conn| catalog_repo::delete_material(conn, &id))
 }
 
+/// 在科目下直接新建章节（目录按 平台 → 科目 → 章节 展示，资料层由程序内部维护）
+#[tauri::command]
+pub fn create_chapter_entry(state: Ctx<'_>, platform_id: String, subject_id: String, title: String) -> AppResult<ChapterDto> {
+    state.with_db(|conn| catalog_repo::create_chapter_entry(conn, &platform_id, &subject_id, &title))
+}
+
 #[tauri::command]
 pub fn rename_chapter(state: Ctx<'_>, id: String, title: String) -> AppResult<ChapterDto> {
     state.with_db(|conn| catalog_repo::rename_chapter(conn, &id, &title))
@@ -75,5 +81,20 @@ pub fn rename_chapter(state: Ctx<'_>, id: String, title: String) -> AppResult<Ch
 
 #[tauri::command]
 pub fn delete_chapter(state: Ctx<'_>, id: String) -> AppResult<()> {
-    state.with_db(|conn| catalog_repo::delete_chapter(conn, &id))
+    let rels = state.with_db(|conn| catalog_repo::delete_chapter_with_empty_material(conn, &id))?;
+    for rel in rels {
+        let still_used: i64 = state.with_db(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM source_documents WHERE stored_rel_path = ?1",
+                rusqlite::params![rel],
+                |r| r.get(0),
+            )?)
+        })?;
+        if still_used == 0 {
+            if let Ok(path) = crate::services::import_service::resolve_in_data_root(&state.data_root(), &rel) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    Ok(())
 }

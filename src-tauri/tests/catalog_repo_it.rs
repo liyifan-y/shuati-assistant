@@ -73,6 +73,52 @@ fn platforms_with_materials_cannot_be_deleted_and_invalid_fk_is_rejected() {
 }
 
 #[test]
+fn chapter_entry_creates_container_and_orphan_cleanup_removes_material() {
+    if !python_ready() {
+        return;
+    }
+    let root = temp_dir("repo-chapter-entry");
+    let ctx = ctx_plain(&root);
+    ctx.with_db(|conn| {
+        let p = catalog_repo::list_platforms(conn)?.remove(0);
+        let s = catalog_repo::list_subjects(conn)?.remove(0);
+        // 直接在 平台→科目 下建章节：内部生成同名资料容器，页码范围初始为占位 1–1
+        let c1 = catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第一章 总论")?;
+        assert_eq!(c1.title, "第一章 总论");
+        assert_eq!((c1.page_start, c1.page_end), (1, 1));
+        let m = catalog_repo::require_material(conn, &c1.material_id)?;
+        assert_eq!(m.name, "第一章 总论");
+        assert_eq!((m.platform_id.as_str(), m.subject_id.as_str()), (p.id.as_str(), s.id.as_str()));
+        // 同科目下重名 / 空名 / 不存在的平台
+        assert_eq!(catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第一章 总论").unwrap_err().code, "conflict");
+        assert!(catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "  ").is_err());
+        assert!(catalog_repo::create_chapter_entry(conn, "nope", &s.id, "第二章").is_err());
+        // 第二个章节使用独立的资料容器
+        let c2 = catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第二章 存货")?;
+        assert_ne!(c1.material_id, c2.material_id);
+        // 有章节时平台/科目不可删除
+        assert_eq!(catalog_repo::delete_subject(conn, &s.id).unwrap_err().code, "conflict");
+        assert_eq!(catalog_repo::delete_platform(conn, &p.id).unwrap_err().code, "conflict");
+        // 同一资料下有两个章节：删其中一个，资料保留
+        catalog_repo::create_chapter(conn, &c1.material_id, "第一章 补充", 2, 2, 1)?;
+        let rels = catalog_repo::delete_chapter_with_empty_material(conn, &c1.id)?;
+        assert!(rels.is_empty());
+        assert!(catalog_repo::get_material(conn, &c1.material_id)?.is_some());
+        // 删掉最后一个章节：资料容器一并删除（不再留下看不见的孤儿资料）
+        let extra = catalog_repo::list_chapters(conn, &c1.material_id)?.remove(0);
+        catalog_repo::delete_chapter_with_empty_material(conn, &extra.id)?;
+        assert!(catalog_repo::get_material(conn, &c1.material_id)?.is_none());
+        // 删除 c2 后平台/科目才可删除
+        catalog_repo::delete_chapter_with_empty_material(conn, &c2.id)?;
+        assert!(catalog_repo::get_material(conn, &c2.material_id)?.is_none());
+        catalog_repo::delete_subject(conn, &s.id)?;
+        catalog_repo::delete_platform(conn, &p.id)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn foreign_key_and_check_constraints_are_enforced() {
     if !python_ready() {
         return;

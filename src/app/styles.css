@@ -617,9 +617,13 @@ h4 {
   padding-left: 16px;
 }
 
-/* 平台下「新建资料」行：科目下拉自适应、名称输入框占满剩余宽度（避免被 width:100% 的下拉挤成 0 宽） */
+/* 目录内联新建行（科目下「＋章节」等）：输入框占满剩余宽度，避免被 width:100% 的其它控件挤成 0 宽 */
 .tree-add-wrap {
   padding: 2px 4px 6px 16px;
+}
+
+.tree-add-wrap.subj {
+  padding-left: 28px;
 }
 
 .tree-add-material {
@@ -663,9 +667,22 @@ h4 {
   padding-left: 34px;
 }
 
+/* 目录层级：平台 → 科目 → 章节（章节直接挂在科目下，资料层不再显示） */
 .tree-chapter {
-  padding-left: 56px;
+  padding-left: 34px;
   color: var(--text-2);
+}
+
+.tree-subject .add-chapter-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.tree-subject .add-chapter-btn:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .tree-chapter.selected .tree-label {

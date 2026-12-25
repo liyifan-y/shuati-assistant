@@ -88,8 +88,8 @@ export default function StatsPage() {
               <span className="small muted" style={{ width: 20 }}>
                 {i + 1}
               </span>
-              <span className="grow tree-label" title={`${c.materialName} / ${c.chapterTitle}`}>
-                {c.subjectName} · {c.materialName} · {c.chapterTitle}
+              <span className="grow tree-label" title={`${c.subjectName} / ${c.chapterTitle}`}>
+                {c.subjectName} · {c.chapterTitle}
               </span>
               <div className="bar-track" style={{ width: 120 }}>
                 <div className="bar-fill red" style={{ width: `${Math.round((c.wrongCount / maxWrong) * 100)}%` }} />
@@ -115,7 +115,7 @@ export default function StatsPage() {
           <table className="table">
             <thead>
               <tr>
-                <th>科目 / 资料 / 章节</th>
+                <th>科目 / 章节</th>
                 <th>题目（已确认）</th>
                 <th>已做</th>
                 <th>正确</th>
@@ -128,9 +128,7 @@ export default function StatsPage() {
                 <tr key={c.chapterId}>
                   <td>
                     <div>{c.chapterTitle}</div>
-                    <div className="small muted">
-                      {c.subjectName} · {c.materialName}
-                    </div>
+                    <div className="small muted">{c.subjectName}</div>
                   </td>
                   <td>
                     {c.questionCount}

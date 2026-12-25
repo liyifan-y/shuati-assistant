@@ -525,7 +525,7 @@ export default function ReviewPage() {
         <div>
           <div style={{ fontWeight: 700, fontSize: 16 }}>{chapter.title}</div>
           <div className="small muted">
-            {material.name} · 共 {counts.total} 题 · 已确认 {counts.confirmed} · 待校对 {counts.pending} · 标疑 {counts.flagged}
+            共 {counts.total} 题 · 已确认 {counts.confirmed} · 待校对 {counts.pending} · 标疑 {counts.flagged}
           </div>
         </div>
         <div className="spacer" />

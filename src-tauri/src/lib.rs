@@ -68,6 +68,7 @@ pub fn run() {
             commands::catalog::move_material,
             commands::catalog::delete_material,
             commands::catalog::rename_chapter,
+            commands::catalog::create_chapter_entry,
             commands::catalog::delete_chapter,
             // import / preflight / chapters
             commands::import::import_source,

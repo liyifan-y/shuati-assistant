@@ -49,7 +49,7 @@ pub fn rename_platform(conn: &Connection, id: &str, name: &str) -> AppResult<Pla
 pub fn delete_platform(conn: &Connection, id: &str) -> AppResult<()> {
     let used: i64 = conn.query_row("SELECT COUNT(*) FROM materials WHERE platform_id = ?1", params![id], |r| r.get(0))?;
     if used > 0 {
-        return Err(AppError::conflict("该平台下还存在资料，请先移除或迁移资料后再删除"));
+        return Err(AppError::conflict("该平台下还有章节，请先删除该平台下的章节后再删除平台"));
     }
     let n = conn.execute("DELETE FROM platforms WHERE id = ?1", params![id])?;
     if n == 0 {
@@ -111,7 +111,7 @@ pub fn rename_subject(conn: &Connection, id: &str, name: &str) -> AppResult<Subj
 pub fn delete_subject(conn: &Connection, id: &str) -> AppResult<()> {
     let used: i64 = conn.query_row("SELECT COUNT(*) FROM materials WHERE subject_id = ?1", params![id], |r| r.get(0))?;
     if used > 0 {
-        return Err(AppError::conflict("该科目下还存在资料，请先移除或迁移资料后再删除"));
+        return Err(AppError::conflict("该科目下还有章节，请先删除该科目下的章节后再删除科目"));
     }
     let n = conn.execute("DELETE FROM subjects WHERE id = ?1", params![id])?;
     if n == 0 {
@@ -336,6 +336,49 @@ pub fn delete_chapter(conn: &Connection, id: &str) -> AppResult<()> {
         return Err(AppError::not_found("章节"));
     }
     Ok(())
+}
+
+/// 直接在科目下新建一个章节：内部创建一个同名的隐藏资料容器（支持“每章一份 PDF”的用法），
+/// 页码范围先记为占位 1–1；导入题目册后由前端按 PDF 页数自动填充，仍可在切章里修改。
+pub fn create_chapter_entry(conn: &Connection, platform_id: &str, subject_id: &str, title: &str) -> AppResult<ChapterDto> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::validation("章节名称不能为空"));
+    }
+    ensure_platform_exists(conn, platform_id)?;
+    ensure_subject_exists(conn, subject_id)?;
+    let dup: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM chapters c JOIN materials m ON m.id = c.material_id WHERE m.platform_id = ?1 AND m.subject_id = ?2 AND c.title = ?3",
+        params![platform_id, subject_id, title],
+        |r| r.get(0),
+    )?;
+    if dup > 0 {
+        return Err(AppError::conflict(format!("该科目下已存在章节「{title}」")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let material = create_material(&tx, platform_id, subject_id, title)?;
+    let chapter = create_chapter(&tx, &material.id, title, 1, 1, 0)?;
+    tx.commit()?;
+    Ok(chapter)
+}
+
+/// 删除章节；若其所属资料下已没有任何章节，则一并删除该资料（级联删除 PDF 关联、题目、作答记录）。
+/// 返回被删除资料的 PDF 相对路径，供调用方在确认无其他引用后清理磁盘文件。
+pub fn delete_chapter_with_empty_material(conn: &Connection, id: &str) -> AppResult<Vec<String>> {
+    let ch = require_chapter(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    delete_chapter(&tx, id)?;
+    let left: i64 = tx.query_row("SELECT COUNT(*) FROM chapters WHERE material_id = ?1", params![ch.material_id], |r| r.get(0))?;
+    let mut rels: Vec<String> = Vec::new();
+    if left == 0 {
+        let mut stmt = tx.prepare("SELECT stored_rel_path FROM source_documents WHERE material_id = ?1")?;
+        rels = stmt
+            .query_map(params![ch.material_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        delete_material(&tx, &ch.material_id)?;
+    }
+    tx.commit()?;
+    Ok(rels)
 }
 
 pub fn reorder_chapters(conn: &Connection, material_id: &str, ids: &[String]) -> AppResult<()> {
