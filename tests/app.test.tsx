@@ -73,8 +73,18 @@ describe('App 应用壳', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     const navButtons = within(nav).getAllByRole('button');
     expect(navButtons.map((b) => b.querySelector('.nav-label')?.textContent)).toEqual(['题库', '改题', '刷题', '统计', '设置']);
-    await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
+    // 刚打开软件：目录默认全部折叠，只看到一级学科，不显示平台 / 科目 / 章节
+    await waitFor(() => expect(screen.getByText('注册会计师')).toBeInTheDocument());
+    expect(screen.queryByText('斯尔')).toBeNull();
+    expect(screen.queryByText('第一章 会计概述')).toBeNull();
     expect(callMock).toHaveBeenCalledWith('get_catalogue_tree');
+    // 手动展开学科后才出现二级平台；再展开平台才出现科目与章节
+    await userEvent.click(screen.getByRole('button', { name: '展开学科 注册会计师' }));
+    expect(await screen.findByText('斯尔')).toBeInTheDocument();
+    expect(screen.queryByText('第一章 会计概述')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 斯尔' }));
+    expect(await screen.findByText('会计')).toBeInTheDocument();
+    expect(screen.getByText('第一章 会计概述')).toBeInTheDocument();
   });
 
   it('可在导航间切换：刷题 → 统计 → 设置', async () => {
@@ -157,8 +167,12 @@ describe('App 应用壳', () => {
       return null as never;
     });
     render(<App />);
-    await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('注册会计师')).toBeInTheDocument());
+    // 默认折叠：先展开学科与平台
+    await userEvent.click(screen.getByRole('button', { name: '展开学科 注册会计师' }));
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 斯尔' }));
     const tree = screen.getByRole('tree', { name: '题库目录' });
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
     // 手动收起「斯尔」平台 → 目录里的章节隐藏
     await userEvent.click(screen.getByRole('button', { name: '收起平台 斯尔' }));
     await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
@@ -178,5 +192,15 @@ describe('App 应用壳', () => {
     // 再展开能恢复
     await userEvent.click(screen.getByRole('button', { name: '展开平台 斯尔' }));
     expect(await within(treeBack).findByText('第一章 会计概述')).toBeInTheDocument();
+
+    // 连学科也收起 → 切模块回来仍保持收起
+    await userEvent.click(screen.getByRole('button', { name: '收起学科 注册会计师' }));
+    await waitFor(() => expect(screen.queryByText('斯尔')).toBeNull());
+    await userEvent.click(navBtn('统计'));
+    await screen.findByText('章节明细');
+    await userEvent.click(navBtn('题库'));
+    await waitFor(() => expect(screen.getByText('注册会计师')).toBeInTheDocument());
+    expect(screen.queryByText('斯尔')).toBeNull();
+    expect(screen.getByRole('button', { name: '展开学科 注册会计师' })).toBeInTheDocument();
   });
 });

@@ -39,15 +39,14 @@ export interface MaterialLocation {
  * 这样切到「改题 / 刷题 / 统计 / 设置」再切回「题库」时，用户的折叠状态不会丢、不会被重新全部展开。
  */
 export interface CatalogTreeUi {
-  initialized: boolean;
   expandedDisciplines: Set<string>;
   expandedPlatforms: Set<string>;
   collapsedSubjects: Set<string>;
 }
 
+/** 默认全部折叠：打开软件时只看到一级学科，由用户按需展开（之后切模块会保持离开时的状态） */
 export function emptyCatalogTreeUi(): CatalogTreeUi {
   return {
-    initialized: false,
     expandedDisciplines: new Set<string>(),
     expandedPlatforms: new Set<string>(),
     collapsedSubjects: new Set<string>(),

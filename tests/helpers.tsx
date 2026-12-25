@@ -1,7 +1,7 @@
 import { render, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
-import { AppContext, emptyCatalogTreeUi, findChapterInTree, findMaterialInTree, type AppContextValue } from '../src/app/AppContext';
+import { AppContext, emptyCatalogTreeUi, findChapterInTree, findMaterialInTree, type AppContextValue, type CatalogTreeUi } from '../src/app/AppContext';
 import type { CatalogueTree, ChapterNode, MaterialNode } from '../src/shared/contracts/domain';
 
 export function sampleTree(): CatalogueTree {
@@ -99,6 +99,23 @@ export function sampleTree(): CatalogueTree {
   };
 }
 
+/**
+ * 测试旧的「默认展开有章节的学科 / 平台」场景用的目录 UI 状态。
+ * 真实应用默认全部折叠（emptyCatalogTreeUi）；多数组件测试关注目录里的操作，这里先展开好有章节的分支。
+ */
+export function expandedCatalogUi(tree: CatalogueTree | null): CatalogTreeUi {
+  const ui = emptyCatalogTreeUi();
+  if (!tree) return ui;
+  for (const d of tree.disciplines) {
+    const platformsWithChapters = d.platforms.filter((p) => p.subjects.some((s) => s.materials.some((m) => m.chapters.length > 0)));
+    if (platformsWithChapters.length > 0) {
+      ui.expandedDisciplines.add(d.id);
+      for (const p of platformsWithChapters) ui.expandedPlatforms.add(p.id);
+    }
+  }
+  return ui;
+}
+
 export function makeAppValue(tree: CatalogueTree | null = sampleTree(), overrides: Partial<AppContextValue> = {}): AppContextValue {
   const value: AppContextValue = {
     view: 'catalog',
@@ -112,7 +129,7 @@ export function makeAppValue(tree: CatalogueTree | null = sampleTree(), override
     tree,
     treeError: null,
     reloadTree: vi.fn(async () => undefined),
-    catalogUi: emptyCatalogTreeUi(),
+    catalogUi: expandedCatalogUi(tree),
     saveCatalogUi: vi.fn(),
     toasts: [],
     toast: vi.fn(),

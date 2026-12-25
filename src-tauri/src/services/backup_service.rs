@@ -79,16 +79,19 @@ fn write_backup_zip(ctx: &AppCtx, kind: &str, final_zip_path: &Path) -> AppResul
             Ok(v)
         })?;
 
-        // 2) 原 PDF 文件与上传收件箱文件
+        // 2) 原 PDF 文件与上传收件箱文件：
+        //    自动备份（auto）只打包数据库快照 —— 数据库只有几 MB、秒级完成，不会因为题库 PDF 多而拖慢启动；
+        //    手动备份 / 迁移包仍完整包含 sources 与 inbox（换电脑可完整恢复原文）。
+        let db_only = kind == "auto";
         let mut files: Vec<(String, PathBuf)> = vec![("cpa-study.db".to_string(), db_snapshot.clone())];
-        if paths.sources_dir.exists() {
+        if !db_only && paths.sources_dir.exists() {
             let mut src_files = Vec::new();
             collect_files(&paths.sources_dir, &paths.sources_dir, &mut src_files);
             for (rel, abs) in src_files {
                 files.push((format!("sources/{rel}"), abs));
             }
         }
-        if paths.inbox_dir.exists() {
+        if !db_only && paths.inbox_dir.exists() {
             let mut inbox_files = Vec::new();
             collect_files(&paths.inbox_dir, &paths.inbox_dir, &mut inbox_files);
             for (rel, abs) in inbox_files {
@@ -104,13 +107,18 @@ fn write_backup_zip(ctx: &AppCtx, kind: &str, final_zip_path: &Path) -> AppResul
             total_bytes += std::fs::metadata(abs).map(|m| m.len() as i64).unwrap_or(0);
         }
         let now = now_utc();
+        let includes = if db_only {
+            vec!["database".into()]
+        } else {
+            vec!["database".into(), "sources".into(), "inbox".into()]
+        };
         let manifest = BackupManifest {
             format_version: BACKUP_FORMAT_VERSION,
             schema_version,
             created_at: now.clone(),
             app_version: ctx.app_version.clone(),
             kind: kind.to_string(),
-            includes: vec!["database".into(), "sources".into(), "inbox".into()],
+            includes,
             file_count: files.len() as i64,
             total_bytes,
             checksums,
@@ -169,7 +177,14 @@ pub fn create_backup(ctx: &AppCtx, kind: &str) -> AppResult<BackupInfo> {
     };
     let dir = settings_service::backup_dir(ctx);
     std::fs::create_dir_all(&dir).map_err(|_| AppError::io("无法创建备份目录"))?;
-    let path = dir.join(format!("cpa-backup-{}-{}.zip", local_stamp(), kind));
+    // 同一秒内多次备份（例如恢复前的安全快照）时追加序号，避免覆盖正在使用的备份包
+    let base = format!("cpa-backup-{}-{}", local_stamp(), kind);
+    let mut path = dir.join(format!("{base}.zip"));
+    let mut seq = 2;
+    while path.exists() {
+        path = dir.join(format!("{base}-{seq}.zip"));
+        seq += 1;
+    }
     write_backup_zip(ctx, kind, &path)
 }
 
@@ -368,29 +383,36 @@ pub fn restore_backup(ctx: &AppCtx, package_path: &str) -> AppResult<RestoreResu
         for suffix in ["-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", db_path.to_string_lossy(), suffix));
         }
-        let staged_sources = staging.join("sources");
-        let old_sources = paths.temp_dir.join(format!("sources-old-{}", new_id()));
-        if paths.sources_dir.exists() {
-            std::fs::rename(&paths.sources_dir, &old_sources).map_err(|_| AppError::io("替换原 PDF 目录失败"))?;
+        // 自动备份只包含数据库（includes 没有 sources / inbox）：恢复时保留本机已有的 PDF 原文件与收件箱，不清空
+        let includes_sources = preview.manifest.includes.iter().any(|s| s == "sources");
+        let includes_inbox = preview.manifest.includes.iter().any(|s| s == "inbox");
+        if includes_sources {
+            let staged_sources = staging.join("sources");
+            let old_sources = paths.temp_dir.join(format!("sources-old-{}", new_id()));
+            if paths.sources_dir.exists() {
+                std::fs::rename(&paths.sources_dir, &old_sources).map_err(|_| AppError::io("替换原 PDF 目录失败"))?;
+            }
+            if staged_sources.exists() {
+                copy_dir_recursive(&staged_sources, &paths.sources_dir)?;
+            } else {
+                std::fs::create_dir_all(&paths.sources_dir)?;
+            }
+            let _ = std::fs::remove_dir_all(&old_sources);
         }
-        if staged_sources.exists() {
-            copy_dir_recursive(&staged_sources, &paths.sources_dir)?;
-        } else {
-            std::fs::create_dir_all(&paths.sources_dir)?;
+        if includes_inbox {
+            // 上传收件箱目录随备份恢复（旧备份包没有 inbox 时清空为干净目录）
+            let staged_inbox = staging.join("inbox");
+            let old_inbox = paths.temp_dir.join(format!("inbox-old-{}", new_id()));
+            if paths.inbox_dir.exists() {
+                let _ = std::fs::rename(&paths.inbox_dir, &old_inbox);
+            }
+            if staged_inbox.exists() {
+                copy_dir_recursive(&staged_inbox, &paths.inbox_dir)?;
+            } else {
+                let _ = std::fs::create_dir_all(&paths.inbox_dir);
+            }
+            let _ = std::fs::remove_dir_all(&old_inbox);
         }
-        let _ = std::fs::remove_dir_all(&old_sources);
-        // 上传收件箱目录随备份恢复（旧备份包没有 inbox 时清空为干净目录）
-        let staged_inbox = staging.join("inbox");
-        let old_inbox = paths.temp_dir.join(format!("inbox-old-{}", new_id()));
-        if paths.inbox_dir.exists() {
-            let _ = std::fs::rename(&paths.inbox_dir, &old_inbox);
-        }
-        if staged_inbox.exists() {
-            copy_dir_recursive(&staged_inbox, &paths.inbox_dir)?;
-        } else {
-            let _ = std::fs::create_dir_all(&paths.inbox_dir);
-        }
-        let _ = std::fs::remove_dir_all(&old_inbox);
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -409,7 +431,8 @@ pub fn restore_backup(ctx: &AppCtx, package_path: &str) -> AppResult<RestoreResu
     })
 }
 
-/// 自动备份（节流 10 分钟 + 每日首次启动各一次）。失败不影响主流程。
+/// 自动备份（仅数据库快照；节流 10 分钟，且启动自动备份按备份文件时间跨进程限制为 20 小时一次）。
+/// 失败不影响主流程。
 pub fn auto_backup(ctx: &AppCtx, reason: &str) -> Option<BackupInfo> {
     {
         let guard = ctx.last_auto_backup.lock().ok()?;
@@ -423,12 +446,36 @@ pub fn auto_backup(ctx: &AppCtx, reason: &str) -> Option<BackupInfo> {
     if !enabled && reason != "before_restore" {
         return None;
     }
+    // 启动自动备份：最近 20 小时内已有自动备份就跳过（按备份文件修改时间判断，重启软件不会重复打包）
+    if reason == "startup" && latest_auto_backup_recent(ctx, 20 * 3600) {
+        return None;
+    }
     let info = create_backup(ctx, "auto").ok()?;
     if let Ok(mut guard) = ctx.last_auto_backup.lock() {
         *guard = Some(std::time::Instant::now());
     }
     prune_auto_backups(ctx);
     Some(info)
+}
+
+fn latest_auto_backup_recent(ctx: &AppCtx, max_age_secs: u64) -> bool {
+    let dir = settings_service::backup_dir(ctx);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return false };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("cpa-backup-") && name.contains("-auto") && name.ends_with(".zip")) {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if now.duration_since(modified).map(|d| d.as_secs() <= max_age_secs).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn prune_auto_backups(ctx: &AppCtx) {

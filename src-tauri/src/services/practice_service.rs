@@ -178,7 +178,7 @@ pub fn submit_answer(
         let is_correct: bool;
         if q.kind.is_subjective() {
             let judged = self_correct
-                .ok_or_else(|| AppError::validation("计算分析题/综合题请先查看参考答案，再选择「我做对了」或「我做错了」"))?;
+                .ok_or_else(|| AppError::validation("主观题（计算分析/综合/简答）请先查看参考答案，再选择「我做对了」或「我做错了」"))?;
             selected.clear();
             let text = user_answer.unwrap_or("").trim().to_string();
             if text.chars().count() > 20000 {
@@ -186,6 +186,13 @@ pub fn submit_answer(
             }
             stored_answer = if text.is_empty() { None } else { Some(text) };
             is_correct = judged;
+        } else if q.kind.is_true_false() {
+            if selected.len() != 1 || !matches!(selected[0].as_str(), "T" | "F") {
+                return Err(AppError::validation("判断题请选择「正确」或「错误」"));
+            }
+            is_correct = grade_choice(q.kind, &q.correct_keys, &selected)
+                .ok_or_else(|| AppError::new("unsupported_question", "该题类型不支持判分"))?;
+            stored_answer = None;
         } else if q.kind.is_choice() {
             if selected.is_empty() {
                 return Err(AppError::validation("请至少选择一个选项"));

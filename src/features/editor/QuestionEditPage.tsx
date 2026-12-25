@@ -3,8 +3,8 @@ import { findChapterInTree, useApp } from '../../app/AppContext';
 import Modal from '../../components/Modal';
 import PdfViewer from '../../components/pdf/PdfViewer';
 import { call, errorMessage } from '../../shared/api';
-import { isChoiceKind, isSubjectiveKind, type QuestionDto, type SourceRef } from '../../shared/contracts/domain';
-import { KIND_BADGES, KIND_LABELS, formatDateTime } from '../../shared/format';
+import { isChoiceKind, isObjectiveKind, isSubjectiveKind, isTrueFalseKind, type QuestionDto, type SourceRef } from '../../shared/contracts/domain';
+import { KIND_BADGES, KIND_LABELS, TRUE_FALSE_OPTIONS, formatAnswerKeys, formatDateTime } from '../../shared/format';
 
 function previewText(s: string, len = 46): string {
   const t = s.replace(/\s+/g, ' ').trim();
@@ -216,8 +216,14 @@ export default function QuestionEditPage() {
   };
 
   const toggleKey = (key: string) => {
-    if (!selected || !isChoiceKind(selected.kind)) return;
+    if (!selected) return;
     const k = key.toUpperCase();
+    if (isTrueFalseKind(selected.kind)) {
+      setDraftKeys([k]);
+      setDirty(true);
+      return;
+    }
+    if (!isChoiceKind(selected.kind)) return;
     if (selected.kind === 'single_choice') {
       setDraftKeys([k]);
     } else {
@@ -235,6 +241,9 @@ export default function QuestionEditPage() {
       if (keys.some((k) => !optionKeys.includes(k))) return '答案不在该题选项中';
       if (selected.kind === 'single_choice' && keys.length !== 1) return '单选题只能有 1 个正确答案';
       if (selected.kind === 'multiple_choice' && keys.length < 2) return '多选题至少需要 2 个正确答案';
+    } else if (isTrueFalseKind(selected.kind)) {
+      const keys = sortKeys(draftKeys);
+      if (keys.length !== 1 || !['T', 'F'].includes(keys[0])) return '判断题请选择「正确」或「错误」';
     } else if (isSubjectiveKind(selected.kind)) {
       if (!draftExplanation.trim()) return '参考答案 / 解析不能为空';
       if (draftKeys.length > 0) return '主观题不需要选项答案';
@@ -256,7 +265,7 @@ export default function QuestionEditPage() {
       const explanation = draftExplanation.trim() === '' ? null : draftExplanation.trim();
       const updated = await call('update_question_answer', {
         questionId: selected.id,
-        correctKeys: isChoiceKind(selected.kind) ? sortKeys(draftKeys) : [],
+        correctKeys: isObjectiveKind(selected.kind) ? sortKeys(draftKeys) : [],
         explanation,
       });
       setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
@@ -264,7 +273,7 @@ export default function QuestionEditPage() {
       setDraftExplanation(updated.explanation ?? '');
       setDirty(false);
       toast(
-        isChoiceKind(updated.kind)
+        isObjectiveKind(updated.kind)
           ? `已保存题 ${updated.displayNo} 的答案与解析`
           : `已保存题 ${updated.displayNo} 的参考答案与解析`,
         'success',
@@ -412,7 +421,7 @@ export default function QuestionEditPage() {
             <div className="card">
               <div className="empty">
                 <div className="empty-title">从左侧选择一道题</div>
-                <div>选好题目后，可以在这里修改正确答案（单选/多选）或参考答案（计算分析题/综合题）以及解析。</div>
+                <div>选好题目后，可以在这里修改正确答案（单选 / 多选 / 判断）或参考答案（计算分析题 / 综合题 / 简答题）以及解析。</div>
               </div>
             </div>
           )}
@@ -453,28 +462,36 @@ export default function QuestionEditPage() {
               <div className="small muted mb-8">题干（只读）</div>
               <div className="editor-stem">{selected.stem}</div>
 
-              {isChoiceKind(selected.kind) && (
+              {(isChoiceKind(selected.kind) || isTrueFalseKind(selected.kind)) && (
                 <>
-                  <div className="small muted mt-12 mb-8">选项（只读）</div>
-                  <div className="editor-options">
-                    {selected.options.map((o) => (
-                      <div key={o.key} className={`editor-option ${draftKeys.includes(o.key.toUpperCase()) ? 'is-answer' : ''}`}>
-                        <span className="option-letter">{o.key}</span>
-                        <span className="grow" style={{ whiteSpace: 'pre-wrap' }}>
-                          {o.text}
-                        </span>
+                  {isChoiceKind(selected.kind) && (
+                    <>
+                      <div className="small muted mt-12 mb-8">选项（只读）</div>
+                      <div className="editor-options">
+                        {selected.options.map((o) => (
+                          <div key={o.key} className={`editor-option ${draftKeys.includes(o.key.toUpperCase()) ? 'is-answer' : ''}`}>
+                            <span className="option-letter">{o.key}</span>
+                            <span className="grow" style={{ whiteSpace: 'pre-wrap' }}>
+                              {o.text}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </>
+                  )}
 
                   <div className="editor-answer-title mt-12">
                     正确答案
                     <span className="small muted" style={{ fontWeight: 400, marginLeft: 8 }}>
-                      {selected.kind === 'single_choice' ? '单选题：点选 1 个正确选项' : '多选题：点选 2 个及以上正确选项'}
+                      {selected.kind === 'single_choice'
+                        ? '单选题：点选 1 个正确选项'
+                        : selected.kind === 'true_false'
+                          ? '判断题：点选「正确」或「错误」'
+                          : '多选题：点选 2 个及以上正确选项'}
                     </span>
                   </div>
                   <div className="row row-wrap">
-                    {selected.options.map((o) => {
+                    {(isTrueFalseKind(selected.kind) ? TRUE_FALSE_OPTIONS : selected.options).map((o) => {
                       const active = draftKeys.includes(o.key.toUpperCase());
                       return (
                         <button
@@ -484,12 +501,12 @@ export default function QuestionEditPage() {
                           aria-pressed={active}
                           onClick={() => toggleKey(o.key)}
                         >
-                          {o.key}
+                          {isTrueFalseKind(selected.kind) ? o.text : o.key}
                         </button>
                       );
                     })}
                     <span className="small muted" style={{ alignSelf: 'center', marginLeft: 4 }}>
-                      当前答案：{draftKeys.length > 0 ? sortKeys(draftKeys).join('、') : '未选择'}
+                      当前答案：{draftKeys.length > 0 ? formatAnswerKeys(selected.kind, sortKeys(draftKeys)) : '未选择'}
                     </span>
                   </div>
 
@@ -513,7 +530,7 @@ export default function QuestionEditPage() {
               {isSubjectiveKind(selected.kind) && (
                 <>
                   <div className="banner banner-info mt-12 upload-hint">
-                    {selected.kind === 'calculation' ? '计算分析题' : '综合题'}没有选项答案，刷题时由你对照参考答案自评「做对了 / 做错了」。下方文本即参考答案与解析。
+                    {KIND_LABELS[selected.kind]}没有选项答案，刷题时由你对照参考答案自评「做对了 / 做错了」。下方文本即参考答案与解析。
                   </div>
                   <label className="field mt-12">
                     <span className="field-label">参考答案 / 解析（可修改，不能为空）</span>

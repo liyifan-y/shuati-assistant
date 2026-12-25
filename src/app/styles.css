@@ -1034,7 +1034,7 @@ h4 {
 /* ---------- practice ---------- */
 .practice-layout {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 380px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -1266,6 +1266,46 @@ h4 {
 .stat-level-3 td {
   background: var(--lv3-soft);
   padding-left: 38px;
+}
+
+/* 统计分级行：可点击折叠 / 展开（默认展开有做题记录的层级） */
+.stat-level-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border-radius: 4px;
+}
+
+.stat-level-toggle:hover {
+  filter: brightness(0.97);
+}
+
+.stat-caret {
+  display: inline-block;
+  width: 16px;
+  flex: 0 0 16px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.stat-level-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.stat-expand-hint {
+  margin-left: 10px;
 }
 
 .stat-lv-tag {
@@ -1736,6 +1776,7 @@ pre.code {
 }
 
 @media (max-width: 1080px) {
+  .practice-layout,
   .practice-run-layout {
     grid-template-columns: 1fr;
   }
@@ -1753,4 +1794,106 @@ pre.code {
     max-height: 240px;
     min-height: 0;
   }
+}
+
+/* ---------- practice: 刷题选章节目录（内嵌目录树） ---------- */
+.chapter-picker {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 8px;
+  margin-bottom: 12px;
+}
+
+.picker-all-btn,
+.picker-chapter-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+}
+
+.picker-all-btn:hover,
+.picker-chapter-btn:hover {
+  background: var(--border);
+}
+
+.picker-all-btn.selected {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.picker-all-btn .tree-count,
+.picker-chapter-btn .tree-count {
+  margin-left: auto;
+}
+
+.picker-radio {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.picker-all-btn.selected .picker-radio,
+.picker-chapter.selected .picker-radio {
+  border-color: var(--primary);
+  background: radial-gradient(circle, var(--primary) 0 45%, var(--surface) 50%);
+}
+
+.picker-tree {
+  max-height: 340px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+.picker-tree .tree-row {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.picker-tree .tree-row .tree-label {
+  cursor: pointer;
+}
+
+.picker-chapter {
+  padding-left: 44px;
+  color: var(--text-2);
+}
+
+.picker-chapter .picker-chapter-btn {
+  padding: 4px 6px;
+}
+
+.picker-chapter.selected {
+  background: var(--primary-soft);
+}
+
+.picker-chapter.is-empty .picker-chapter-btn {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.picker-selected {
+  margin-top: 6px;
+  padding: 0 4px;
+  line-height: 1.5;
+}
+
+.picker-selected strong {
+  color: var(--text);
 }

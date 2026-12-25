@@ -98,11 +98,11 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 ```
 
 校验清单：
-- 该学科/平台/科目下的章节数、题目总数、题型分布（single_choice / multiple_choice / calculation / comprehensive）；
+- 该学科/平台/科目下的章节数、题目总数、题型分布（single_choice / multiple_choice / true_false / calculation / comprehensive / short_answer）；
 - 所有题 `review_status='confirmed'`，`deleted_at IS NULL`；
 - 每题 2 条 `question_sources`（question + answer），且 `page_start>=1`、`page_end <= source_documents.page_count`；
-- 解析/参考答案非空；选择题 4 个选项 A–D、答案字母个数与题型一致；
-- 其它科目题数没有被改动（当前基线：注册会计师/斯尔/会计 624 题；注册会计师/斯尔/税法 635 题；注册会计师/斯尔/财务成本管理 582 题；注册会计师/斯尔/公司战略与风险管理 383 题；注册会计师/斯尔/经济法 765 题）；
+- 解析/参考答案非空；选择题 4 个选项 A–D、答案字母个数与题型一致；判断题无选项、答案只能是 `T`（正确）或 `F`（错误）；简答题无选项、无选项答案（参考答案在 explanation）；
+- 其它科目题数没有被改动（当前基线：注册会计师/斯尔/会计 624 题；注册会计师/斯尔/税法 635 题；注册会计师/斯尔/财务成本管理 582 题；注册会计师/斯尔/公司战略与风险管理 383 题；注册会计师/斯尔/经济法 765 题；注册会计师/斯尔/审计 819 题）；
 - `PRAGMA foreign_key_check` 为空；`inbox_uploads` 无 `pending`。
 
 然后把结果告诉用户：入库到哪个 学科/平台/科目、多少章多少题、备份文件路径，并让他看软件题库页（没自动刷新就点一下「刷新」或重新点「题库」）。
@@ -113,13 +113,13 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 2. **看样本**：用 PyMuPDF 打印题目册 / 答案册各几页的原始文本行，确认：
    - 页眉页脚 / 广告 / 水印行有哪些（需要过滤）；
    - 章节起始怎么标识（正文页眉「第X章 …」或首页章标题 + 题型分节）；
-   - 题型分节名称（单项选择题 / 多项选择题 / 计算分析题 / 计算问答题 / 综合题 / 简答题…）；
+   - 题型分节名称（单项选择题 / 多项选择题 / 判断题 / 计算分析题 / 计算问答题 / 综合题 / 简答题…）；
    - 题号格式（`2.1`、`1.` 等）、选项格式（`A.` / `A．` / `A、`）、答案解析标记（`斯尔解析`、`【答案】`、`【解析】`、答案表 + 解析等）。
 3. **适配 `ingest_siyer_bank.py`（或新写 importer）**：
    - 目录结构已变更为四级：`disciplines`(id,name) → `platforms`(discipline_id) → `subjects`(platform_id) → `materials`(platform_id, subject_id) → `chapters` → `questions…`；
    - 现有 `is_furniture / find_q_chapters / find_a_chapters / parse_questions / parse_details / _validate_and_build / extract_book / apply_book / process_inbox_upload` 可作模板；
    - 写库统一走 `insert_chapter_questions(conn, chapter_id, q_src_id, a_src_id, questions, now)`；来源 PDF 用 `ensure_source(conn, data_root, material_id, role, path)` 复制进 `sources/<sha16>/`；
-   - 质检必须保留：4 个非空选项 A–D、单选 1 个 / 多选 2–4 个答案字母且都在 A–D、解析非空、题型与答案册一致、题号连续；质检不过要抛错并回滚（保持 pending）。
+   - 质检必须保留：4 个非空选项 A–D、单选 1 个 / 多选 2–4 个答案字母且都在 A–D、判断题答案从解析开头 `√/×/对/错/正确/错误` 提取并归一为 T/F、简答题按主观题（无选项、参考答案非空）、解析非空、题型与答案册一致、题号连续；质检不过要抛错并回滚（保持 pending）。
 4. **回归**：用 `sources/` 里已入库的会计两册 PDF 重跑 `extract_book`，与库内 624 题逐字段（kind/stem/options/correct_keys/explanation）比对 **0 差异**；再在副本上测试收件箱 / 整书导入；确认无误才可去掉 `--db` 对真实库执行。
 5. **整书 CLI**（直接解析一本新书，不经收件箱；适合批量或调试）：
 
@@ -152,6 +152,9 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 | 注册会计师 | 斯尔 | 财务成本管理 | 20 | 582（263 / 219 / 86 / 14） |
 | 注册会计师 | 斯尔 | 公司战略与风险管理 | 9 | 383（216 / 128 / 0 / 39） |
 | 注册会计师 | 斯尔 | 经济法 | 12 | 765（394 / 298 / 0 / 73） |
+| 注册会计师 | 斯尔 | 审计 | 25 | 819（316 / 423 / 0 / 80） |
+
+> 2026-12-26 新增题型：**判断题（true_false）** 与 **简答题（short_answer）**。脚本 `SECTION_RE` 识别「判断题」「简答题」分节（`sec_kind` 分别映射 `true_false` / `short_answer`）；判断题题干无选项，答案册解析开头用 `parse_tf_answer` 提取 `√/×/对/错/正确/错误/是/否`（可带【答案】/括号/全角）归一为 `T`/`F`，质检要求恰好一个 T/F；简答题走主观题分支（无选项，整段作为参考答案/解析）。软件端（v0.3.6 / schema v4）刷题页判断题固定「正确/错误」两个选项自动判分，简答题看参考答案后自评；改题页分别可按 T/F 或参考答案编辑。回归：会计 624 题重跑计数 0 差异（323/239/27/35），真实 v3 库副本跑通 `v3→v4` 迁移并入库判断 2 + 简答 1 题。
 
 > 2026-12-25 适配战略：该册「第九章 综合题演练」章标题后没有题型分节（直接 `9.1` 开题）。`find_q_chapters` 在章标题后 3 行内见到本章 `N.1` 也识别为章；`parse_questions` / `parse_details` 对整章无题型分节的按 `comprehensive` 处理。回归：会计 624 / 税法 635 / 财管 582 重跑逐字段 0 差异。
 >
@@ -159,7 +162,7 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 
 > 2026-12-25 适配财管：该册第 11 章 11.10 出现「A. … B. …」同一行并排两个选项，已在 `parse_questions` 增加 `split_option_line`（仅当行首是选项标记、且后续 A→B→C→D 顺序的字母标记紧跟空白时拆开）；全库唯一一处。回归：会计 624 / 税法 635 重跑逐字段 0 差异。
 
-目录结构（v0.3.0 起 / schema v3；当前 v0.3.5）：**学科 → 平台 → 科目 → 章节**；平台归属学科、科目归属平台（每个平台独立科目列表）。资料（materials）仍是内部容器，界面不显示。上传支持**整本科目**：新科目（0 题）在「目标章节」选「整本科目」，软件自动建占位章节「整本上传（待解析）」，本脚本整本模式下自动拆章并删除占位。上传文件支持 **PDF 与 Word（.docx / .doc）**：Word 由本脚本调用本机 Microsoft Word 转成 PDF 后按同一流程解析（需 Word + pywin32）。
+目录结构（v0.3.0 起 / schema v3；当前 v0.3.6 / schema v4）：**学科 → 平台 → 科目 → 章节**；平台归属学科、科目归属平台（每个平台独立科目列表）。资料（materials）仍是内部容器，界面不显示。上传支持**整本科目**：新科目（0 题）在「目标章节」选「整本科目」，软件自动建占位章节「整本上传（待解析）」，本脚本整本模式下自动拆章并删除占位。上传文件支持 **PDF 与 Word（.docx / .doc）**：Word 由本脚本调用本机 Microsoft Word 转成 PDF 后按同一流程解析（需 Word + pywin32）。题型支持单选 / 多选 / 判断 / 计算分析 / 综合 / 简答；旧库（schema v3 及以下）脚本会自动补迁移到 v4（与软件 `0004_question_kinds.sql` 一致，v4 SQL 也内联在脚本里兜底安装版）。
 
 ## 6. 常见问题排查
 
@@ -168,6 +171,8 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 | `找不到…平台「X」/ 科目「Y」` | 先在软件里按 学科→平台→科目 建好；整书 CLI 可加 `--ensure-material` 自动建科目 |
 | 科目下出现「整本上传（待解析）」章节 | 正常的占位章节：软件里选了「整本科目」上传整本 PDF 时自动创建，执行 `--inbox-all --apply` 入库后会被真实章节替换（整本）或改名为「第X章 …」（单章） |
 | `存在多个学科下的同名平台` | 加 `--discipline "学科名"`（或先确认上传目标章节属于哪个学科） |
+| 判断题质检失败「缺少答案（未能从解析开头识别 √/×/正确/错误）」 | 打开答案册对应页，看「斯尔解析」后答案标记是否常见写法（√ × ✓ ✗ 对 错 正确 错误 是 否）；如果是「A/√」或「答案：正确」等已在 `TF_KEY_RE` 覆盖范围外的新写法，把它加进 `TF_KEY_RE` / `TF_TRUE_TOKENS` 后重跑 |
+| 新书里的「判断题 / 简答题」没被识别成对应题型 | 检查 `SECTION_RE` 是否包含书上实际分节标题（如「判断说明题」「简述题」），加入后在 `sec_kind` 映射到 `true_false` / `short_answer` 并做会计 624 题回归 |
 | `目标章节…没有「第X章」，且该科目下已有 N 道题` | 在软件把目标章节改名为「第X章 …」后重传（只替换该章），或在新学科/新平台/新科目下整本上传 |
 | 题号不连续 / 质检失败（如某题选项不完整、缺答案） | 打开报错指到的 PDF 页对照原始行，通常是排版/OCR 差异；调整解析规则，做会计回归后重试 |
 | 数据库被占用 / locked | 脚本有 10s busy_timeout；重试一次，仍失败请用户先关闭软件再执行（完成后重新打开） |

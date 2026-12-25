@@ -110,6 +110,17 @@ describe('questionDtoSchema', () => {
     }
   });
 
+  it('接受判断题（无选项、T/F 答案）与简答题（无选项、参考答案在解析里）', () => {
+    for (const keys of [['T'], ['F']]) {
+      const r = safeParseQuestionDto(baseQuestion({ kind: 'true_false', options: [], correctKeys: keys, explanation: '解析……' }));
+      expect(r.ok).toBe(true);
+    }
+    const sa = safeParseQuestionDto(baseQuestion({ kind: 'short_answer', options: [], correctKeys: [], explanation: '参考答案……' }));
+    expect(sa.ok).toBe(true);
+    // 判断题只能有一个答案
+    expect(safeParseQuestionDto(baseQuestion({ kind: 'true_false', options: [], correctKeys: ['T', 'F'] })).ok).toBe(false);
+  });
+
   it('选项为空数组时 schema 通过，但由规则产生 missing_option warning（不静默丢弃）', () => {
     const q = baseQuestion({ options: [], correctKeys: [] });
     expect(safeParseQuestionDto(q).ok).toBe(true);
@@ -163,6 +174,21 @@ describe('deriveQuestionWarnings', () => {
     }
   });
 
+  it('简答题按主观题处理：不需要选项与选项答案，也不标 unsupported', () => {
+    const q = baseQuestion({ kind: 'short_answer', options: [], correctKeys: [], explanation: '参考答案……' });
+    const w = deriveQuestionWarnings(q);
+    expect(w).not.toContain('missing_option');
+    expect(w).not.toContain('answer_missing');
+    expect(w).not.toContain('unsupported_question_type');
+  });
+
+  it('判断题：T/F 合法；缺答案或答案不是 T/F 给 warning', () => {
+    expect(deriveQuestionWarnings(baseQuestion({ kind: 'true_false', options: [], correctKeys: ['T'] }))).toEqual([]);
+    expect(deriveQuestionWarnings(baseQuestion({ kind: 'true_false', options: [], correctKeys: ['F'] }))).toEqual([]);
+    expect(deriveQuestionWarnings(baseQuestion({ kind: 'true_false', options: [], correctKeys: [] }))).toContain('answer_missing');
+    expect(deriveQuestionWarnings(baseQuestion({ kind: 'true_false', options: [], correctKeys: ['A'] }))).toContain('answer_not_in_options');
+  });
+
   it('低置信度 → low_confidence', () => {
     expect(deriveQuestionWarnings(baseQuestion({ confidence: 0.4 }))).toContain('low_confidence');
   });
@@ -201,10 +227,20 @@ describe('gradeChoice（CPA 多选全对口径）', () => {
     expect(gradeChoice('multiple_choice', [], ['A', 'B'])).toBe(false);
   });
 
+  it('判断题：正确(T) / 错误(F) 唯一答案判分', () => {
+    expect(gradeChoice('true_false', ['T'], ['T'])).toBe(true);
+    expect(gradeChoice('true_false', ['F'], ['f'])).toBe(true);
+    expect(gradeChoice('true_false', ['T'], ['F'])).toBe(false);
+    expect(gradeChoice('true_false', ['T'], [])).toBe(false);
+    expect(gradeChoice('true_false', ['T'], ['T', 'F'])).toBe(false);
+    expect(gradeChoice('true_false', [], ['T'])).toBe(false);
+  });
+
   it('主观题不自动判分', () => {
     expect(gradeChoice('unsupported', [], ['A'])).toBeNull();
     expect(gradeChoice('calculation', [], [])).toBeNull();
     expect(gradeChoice('comprehensive', [], ['A'])).toBeNull();
+    expect(gradeChoice('short_answer', [], [])).toBeNull();
   });
 });
 

@@ -268,4 +268,12 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'restore_backup',
 ];
 
-export const ALL_QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported'];
+export const ALL_QUESTION_KINDS: readonly QuestionKind[] = [
+  'single_choice',
+  'multiple_choice',
+  'true_false',
+  'calculation',
+  'comprehensive',
+  'short_answer',
+  'unsupported',
+];

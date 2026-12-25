@@ -106,6 +106,9 @@ describe('题库页真实状态闭环：目录选科目/章节 ↔ 上传对话�
     });
     render(<Harness />);
     await waitFor(() => expect(screen.getByRole('tree', { name: '题库目录' })).toBeInTheDocument());
+    // 打开软件默认目录全部折叠：先展开 注册会计师 → 斯尔（平台）才能看到科目
+    await userEvent.click(await screen.findByRole('button', { name: '展开学科 注册会计师' }));
+    await userEvent.click(await screen.findByRole('button', { name: '展开平台 斯尔' }));
     const tree = screen.getByRole('tree', { name: '题库目录' });
     const subjectSelect = screen.getByLabelText('目标科目') as HTMLSelectElement;
     const chapterSelect = screen.getByLabelText('目标章节') as HTMLSelectElement;
@@ -164,6 +167,9 @@ describe('题库页真实状态闭环：目录选科目/章节 ↔ 上传对话�
     openMock.mockResolvedValueOnce('D:/docs/审计题目.pdf').mockResolvedValueOnce('D:/docs/审计答案.pdf');
     render(<Harness />);
     await waitFor(() => expect(screen.getByRole('tree', { name: '题库目录' })).toBeInTheDocument());
+    // 默认折叠：展开 注册会计师 → 斯尔 才能看到科目
+    await userEvent.click(await screen.findByRole('button', { name: '展开学科 注册会计师' }));
+    await userEvent.click(await screen.findByRole('button', { name: '展开平台 斯尔' }));
     const tree = screen.getByRole('tree', { name: '题库目录' });
     const subjectSelect = screen.getByLabelText('目标科目') as HTMLSelectElement;
     const chapterSelect = screen.getByLabelText('目标章节') as HTMLSelectElement;

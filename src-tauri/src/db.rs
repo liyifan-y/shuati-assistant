@@ -11,6 +11,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_subjective_inbox.sql")),
     (3, include_str!("../migrations/0003_discipline_hierarchy.sql")),
+    (4, include_str!("../migrations/0004_question_kinds.sql")),
 ];
 
 /// 当前代码支持的最高 schema 版本
@@ -280,6 +281,17 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q3','c1','1.3','comprehensive','综合题',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        // v4：判断题 / 简答题可写入
+        conn.execute(
+            "INSERT INTO questions(id,chapter_id,display_no,kind,stem,correct_keys_json,created_at,updated_at) VALUES ('q6','c1','1.6','true_false','判断题',?1,?2,?2)",
+            params!["[\"T\"]", now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO questions(id,chapter_id,display_no,kind,stem,created_at,updated_at) VALUES ('q7','c1','1.7','short_answer','简答题',?1,?1)",
             params![now],
         )
         .unwrap();

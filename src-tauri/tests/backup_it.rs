@@ -273,6 +273,57 @@ fn auto_backup_is_throttled_and_respects_setting() {
     assert!(backup_service::auto_backup(&ctx, "startup").is_none(), "10 分钟内不重复自动备份");
     let list = backup_service::list_backups(&ctx).unwrap();
     assert_eq!(list.iter().filter(|b| b.kind == "auto").count(), 1);
+    // 模拟重启软件：新的进程内节流为空，但 20 小时内已有自动备份文件 → 仍跳过（不会每次启动都打包）
+    let reopened = ctx_plain(&root);
+    assert!(backup_service::auto_backup(&reopened, "startup").is_none(), "重启后 20 小时内不重复自动备份");
+    let list2 = backup_service::list_backups(&reopened).unwrap();
+    assert_eq!(list2.iter().filter(|b| b.kind == "auto").count(), 1);
     let _ = Cursor::new(Vec::<u8>::new());
     let _: Option<Arc<MockProvider>> = None;
+}
+
+#[test]
+fn auto_backup_is_database_only_and_restore_keeps_existing_sources() {
+    if !python_ready() {
+        return;
+    }
+    let root = temp_dir("backup-auto-db-only");
+    let (ctx, ch, qs) = build_dataset(&root);
+    let auto = backup_service::create_backup(&ctx, "auto").unwrap();
+    let names = zip_entry_names(std::path::Path::new(&auto.path));
+    assert!(names.contains(&"cpa-study.db".to_string()));
+    assert!(names.contains(&"manifest.json".to_string()));
+    assert!(!names.iter().any(|n| n.starts_with("sources/")), "自动备份只含数据库快照，不含大体积 PDF：{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("inbox/")));
+    let f = std::fs::File::open(&auto.path).unwrap();
+    let mut zip = zip::ZipArchive::new(f).unwrap();
+    let mut raw = String::new();
+    zip.by_name("manifest.json").unwrap().read_to_string(&mut raw).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(manifest["includes"], serde_json::json!(["database"]));
+
+    // 自动备份恢复：数据库回到备份时刻，本机 PDF 原文件保持不动（不会因为自动备份不含 sources 而被清空）
+    let q1 = qs.iter().find(|q| q.display_no == "1").unwrap();
+    review_service::delete_question(&ctx, &q1.id).unwrap();
+    let sources_dir = ctx.sources_dir();
+    let before: Vec<String> = {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(&sources_dir).unwrap().flatten() {
+            for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+                out.push(f.path().to_string_lossy().to_string());
+            }
+        }
+        out.sort();
+        out
+    };
+    assert_eq!(before.len(), 1);
+    let result = backup_service::restore_backup(&ctx, &auto.path).unwrap();
+    assert!(!result.requires_restart);
+    let after = ctx.with_db(|c| question_repo::list_questions_by_chapter(c, &ch)).unwrap();
+    assert_eq!(after.len(), 6, "自动备份恢复后题目应回到备份时刻");
+    let pdf_path = std::path::Path::new(&before[0]);
+    assert!(pdf_path.exists(), "自动备份恢复不应清空本机 PDF 原文件");
+    let src = ctx.with_db(|c| cpa_study_lib::repositories::source_repo::list_sources(c, &cpa_study_lib::repositories::catalog_repo::require_chapter(c, &ch)?.material_id)).unwrap().remove(0);
+    let bytes = import_service::read_source_bytes(&ctx, &src.id).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
 }

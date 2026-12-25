@@ -4,8 +4,9 @@ import Modal from '../../components/Modal';
 import PdfViewer from '../../components/pdf/PdfViewer';
 import { call, errorMessage } from '../../shared/api';
 import {
-  isChoiceKind,
+  isObjectiveKind,
   isSubjectiveKind,
+  isTrueFalseKind,
   type CatalogueTree,
   type GradeResult,
   type PracticeFilter,
@@ -18,7 +19,18 @@ import {
   type SheetItemDto,
   type WrongAction,
 } from '../../shared/contracts/domain';
-import { KIND_BADGES, KIND_LABELS, MODE_LABELS, TAG_LABELS, WRONG_STATUS_LABELS, formatDateTime, formatPercent } from '../../shared/format';
+import {
+  KIND_BADGES,
+  KIND_LABELS,
+  MODE_LABELS,
+  TAG_LABELS,
+  TRUE_FALSE_OPTIONS,
+  WRONG_STATUS_LABELS,
+  formatAnswerKeys,
+  formatDateTime,
+  formatPercent,
+} from '../../shared/format';
+import ChapterTreePicker from './ChapterTreePicker';
 
 const SESSION_BADGE: Record<string, string> = { active: 'badge-blue', completed: 'badge-green', abandoned: 'badge-gray' };
 const SESSION_LABEL: Record<string, string> = { active: '进行中', completed: '已完成', abandoned: '已放弃' };
@@ -66,10 +78,28 @@ interface ReviewState {
   meta: QuestionMeta;
 }
 
+/** 最近一次练习的范围：有章节 → 章节 id；全库练习 → null；没有可参考的历史 → undefined（由页面取第一个有题章节） */
+function lastPracticedScope(sessions: SessionDto[], tree: CatalogueTree | null): string | null | undefined {
+  if (!tree) return undefined;
+  for (const s of sessions) {
+    const f = s.filter ?? {};
+    if (f.chapterId) {
+      const loc = findChapterInTree(tree, f.chapterId);
+      if (loc && loc.chapter.questionCount > 0) return f.chapterId;
+      continue;
+    }
+    return null;
+  }
+  return undefined;
+}
+
 export default function PracticePage() {
-  const { tree, chapterId, findChapter, toast, setView } = useApp();
+  const { tree, toast, setView } = useApp();
   const [mode, setMode] = useState<PracticeMode>('practice');
-  const [useChapter, setUseChapter] = useState(true);
+  /** 刷题范围：undefined=尚未初始化；null=不限章节；字符串=章节 id */
+  const [practiceChapterId, setPracticeChapterId] = useState<string | null | undefined>(undefined);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [scopeFromHistoryApplied, setScopeFromHistoryApplied] = useState(false);
   const [tag, setTag] = useState<QuestionTag>('important');
   const [count, setCount] = useState(20);
   const [sessions, setSessions] = useState<SessionDto[]>([]);
@@ -121,6 +151,24 @@ export default function PracticePage() {
     return out;
   }, [tree]);
 
+  const firstChapterId = chapterOptions.length > 0 ? chapterOptions[0].id : null;
+
+  // 还没有任何选择时，先落到第一个有题目的章节，保证「开始练习」随时可用
+  useEffect(() => {
+    if (practiceChapterId !== undefined || !sessionsLoaded) return;
+    setPracticeChapterId(firstChapterId);
+  }, [practiceChapterId, sessionsLoaded, firstChapterId]);
+
+  // 练习记录加载完后：默认选中「上一次刷题的章节」（只应用一次；之后手动切换不会被覆盖）
+  useEffect(() => {
+    if (!sessionsLoaded || !tree || scopeFromHistoryApplied) return;
+    setScopeFromHistoryApplied(true);
+    const fromHistory = lastPracticedScope(sessions, tree);
+    setPracticeChapterId(fromHistory !== undefined ? fromHistory : firstChapterId);
+  }, [sessionsLoaded, tree, sessions, scopeFromHistoryApplied, firstChapterId]);
+
+  const activeChapterId = practiceChapterId === undefined ? firstChapterId : practiceChapterId;
+
   // 读取设置里的默认刷题模式与随机题数（读取失败时用内置默认）
   useEffect(() => {
     let alive = true;
@@ -142,6 +190,8 @@ export default function PracticePage() {
       setSessions(list ?? []);
     } catch (e) {
       toast(errorMessage(e), 'error');
+    } finally {
+      setSessionsLoaded(true);
     }
   }, [toast]);
 
@@ -150,8 +200,7 @@ export default function PracticePage() {
   }, [loadSessions]);
 
   const buildFilter = (): PracticeFilter => {
-    const ch = useChapter && chapterId ? chapterId : null;
-    const f: PracticeFilter = { chapterId: ch, includePending: false };
+    const f: PracticeFilter = { chapterId: activeChapterId, includePending: false };
     if (mode === 'wrong_only') f.wrongOnly = true;
     if (mode === 'tag_only') f.tag = tag;
     return f;
@@ -272,11 +321,17 @@ export default function PracticePage() {
   const viewSelected = review ? review.grade.selectedKeys : selected;
   const viewSubjectiveAnswer = review ? review.grade.userAnswer ?? '' : subjectiveText;
   const viewingSubjective = viewQuestion ? isSubjectiveKind(viewQuestion.kind) : false;
+  /** 判断题没有 A–D 选项，统一渲染固定的「正确(T) / 错误(F)」两个选项 */
+  const viewOptions = viewQuestion
+    ? isTrueFalseKind(viewQuestion.kind)
+      ? TRUE_FALSE_OPTIONS
+      : viewQuestion.options
+    : [];
 
   const toggleSelect = (key: string) => {
-    if (result || viewingHistory || !current || !isChoiceKind(current.kind)) return;
+    if (result || viewingHistory || !current || !isObjectiveKind(current.kind)) return;
     const k = key.toUpperCase();
-    if (current.kind === 'single_choice') {
+    if (current.kind === 'single_choice' || current.kind === 'true_false') {
       setSelected([k]);
     } else {
       setSelected((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
@@ -287,7 +342,7 @@ export default function PracticePage() {
     if (!session || !current || resultRef.current || submitting) return;
     const keys = selectedRef.current;
     if (keys.length === 0) {
-      toast('请先选择选项（数字键 1-4 或点击选项）', 'info');
+      toast(current.kind === 'true_false' ? '请先选择「正确」或「错误」' : '请先选择选项（数字键 1-4 或点击选项）', 'info');
       return;
     }
     setSubmitting(true);
@@ -557,9 +612,10 @@ export default function PracticePage() {
       const res = viewResult;
       if (!q) return;
       const idx = Number(e.key) - 1;
-      if (idx >= 0 && idx < q.options.length && isChoiceKind(q.kind) && !res && !viewingHistory) {
+      const keyOptions = isTrueFalseKind(q.kind) ? TRUE_FALSE_OPTIONS : q.options;
+      if (idx >= 0 && idx < keyOptions.length && isObjectiveKind(q.kind) && !res && !viewingHistory) {
         e.preventDefault();
-        toggleSelect(q.options[idx].key);
+        toggleSelect(keyOptions[idx].key);
         return;
       }
       if (e.key === 'Enter') {
@@ -568,7 +624,7 @@ export default function PracticePage() {
           goForward();
           return;
         }
-        if (!q || !isChoiceKind(q.kind)) {
+        if (!q || !isObjectiveKind(q.kind)) {
           // 主观题：Enter 不直接提交（避免在输入框中/看答案前误触），有结果时 Enter 进入下一题
           if (res && !viewingHistory) {
             e.preventDefault();
@@ -586,7 +642,7 @@ export default function PracticePage() {
         if (review) {
           e.preventDefault();
           goForward();
-        } else if (res && !viewingHistory && isChoiceKind(q.kind)) {
+        } else if (res && !viewingHistory && isObjectiveKind(q.kind)) {
           e.preventDefault();
           void goNext();
         } else if (!res && !viewingHistory) {
@@ -615,6 +671,24 @@ export default function PracticePage() {
   /** 默认不展示已放弃的记录（勾选「显示已放弃」才展示；展示后也可删除） */
   const visibleSessions = showAbandoned ? sessions : sessions.filter((s) => s.status !== 'abandoned');
 
+  /** 返回起始页：把选章节目录同步到刚才练习的章节（即「上一次刷题的章节」）并刷新练习记录 */
+  const backToList = () => {
+    const f = session?.filter;
+    if (f) {
+      if (f.chapterId) {
+        const loc = findChapterInTree(tree, f.chapterId);
+        if (loc && loc.chapter.questionCount > 0) setPracticeChapterId(f.chapterId);
+      } else {
+        setPracticeChapterId(null);
+      }
+    }
+    setSession(null);
+    setCurrent(null);
+    setReview(null);
+    setAttempts(null);
+    void loadSessions();
+  };
+
   if (!session) {
     return (
       <div className="page">
@@ -622,13 +696,23 @@ export default function PracticePage() {
           <div>
             <div className="page-title">刷题</div>
             <div className="page-sub">
-              单选题按唯一正确项判分，多选题须选项完全一致才得分（少选/多选/错选均不得分）；计算分析题、综合题查看参考答案后自评对错。练习中可用右侧「答题卡」回看已答题目。
+              单选题、判断题按唯一正确项判分，多选题须选项完全一致才得分（少选/多选/错选均不得分）；计算分析题、综合题、简答题查看参考答案后自评对错。练习中可用右侧「答题卡」回看已答题目。
             </div>
           </div>
         </div>
         <div className="practice-layout">
           <div className="card">
             <div className="card-title">开始练习</div>
+            <div className="field-label mb-8">选择章节（默认选中上一次刷题的章节）</div>
+            {scopeFromHistoryApplied ? (
+              <ChapterTreePicker tree={tree} selectedChapterId={activeChapterId} onSelect={(id) => setPracticeChapterId(id)} />
+            ) : (
+              <div className="chapter-picker">
+                <div className="small muted" style={{ padding: 6 }}>
+                  正在读取练习记录…
+                </div>
+              </div>
+            )}
             <label className="field mb-12">
               <span className="field-label">模式</span>
               <select className="select" value={mode} onChange={(e) => setMode(e.target.value as PracticeMode)} aria-label="练习模式">
@@ -638,11 +722,6 @@ export default function PracticePage() {
                 <option value="tag_only">只刷标记题</option>
               </select>
             </label>
-            <label className="checkbox mb-8">
-              <input type="checkbox" checked={useChapter} onChange={(e) => setUseChapter(e.target.checked)} disabled={!chapterId} />
-              限定到当前选中章节{chapterId && findChapter(chapterId) ? `：${findChapter(chapterId)?.chapter.title}` : '（未选择章节）'}
-            </label>
-            {!useChapter && <div className="small muted mb-8">不限定章节：将按 平台 → 科目 → 章节 顺序练全部已确认题。</div>}
             {mode === 'tag_only' && (
               <label className="field mb-12">
                 <span className="field-label">标记类型</span>
@@ -806,17 +885,7 @@ export default function PracticePage() {
           <button type="button" className="btn btn-sm" onClick={() => void showAttempts()}>
             作答记录
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setSession(null);
-              setCurrent(null);
-              setReview(null);
-              setAttempts(null);
-              void loadSessions();
-            }}
-          >
+          <button type="button" className="btn btn-sm" onClick={backToList}>
             返回练习列表
           </button>
         </div>
@@ -858,8 +927,8 @@ export default function PracticePage() {
                         <td className="small">{formatDateTime(a.answeredAt)}</td>
                         <td>题 {a.displayNo}</td>
                         <td>
-                          {isChoiceKind(a.kind)
-                            ? a.selectedKeys.join('、')
+                          {isObjectiveKind(a.kind)
+                            ? formatAnswerKeys(a.kind, a.selectedKeys)
                             : a.userAnswer
                               ? `${a.userAnswer.replace(/\s+/g, ' ').slice(0, 36)}${a.userAnswer.length > 36 ? '…' : ''}`
                               : '—'}
@@ -889,16 +958,7 @@ export default function PracticePage() {
               </div>
               {sheet.some((s) => s.answered) && <div className="small muted mt-8">点右侧「答题卡」里的任意题号，可以回看已答题目、答案与解析。</div>}
               <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setSession(null);
-                    setCurrent(null);
-                    setReview(null);
-                    void loadSessions();
-                  }}
-                >
+                <button type="button" className="btn btn-primary" onClick={backToList}>
                   返回练习列表
                 </button>
                 <button type="button" className="btn" onClick={() => setView('stats')}>
@@ -929,9 +989,9 @@ export default function PracticePage() {
 
               <div className="question-stem">{viewQuestion.stem}</div>
 
-              {isChoiceKind(viewQuestion.kind) && (
+              {viewQuestion && isObjectiveKind(viewQuestion.kind) && (
                 <div>
-                  {viewQuestion.options.map((o, idx) => {
+                  {viewOptions.map((o, idx) => {
                     const isSel = viewSelected.map((k) => k.toUpperCase()).includes(o.key.toUpperCase());
                     const isCorrectKey = viewQuestion.correctKeys.map((k) => k.toUpperCase()).includes(o.key.toUpperCase());
                     let cls = 'answer-option';
@@ -941,6 +1001,7 @@ export default function PracticePage() {
                     } else if (isSel) {
                       cls += ' selected';
                     }
+                    const tf = isTrueFalseKind(viewQuestion.kind);
                     return (
                       <button
                         key={o.key}
@@ -950,7 +1011,7 @@ export default function PracticePage() {
                         disabled={!!viewResult || viewingHistory}
                         aria-pressed={isSel}
                       >
-                        <span className="option-letter">{o.key}</span>
+                        {!tf && <span className="option-letter">{o.key}</span>}
                         <span className="grow" style={{ whiteSpace: 'pre-wrap' }}>
                           <span className="small muted" style={{ marginRight: 6 }}>
                             {idx + 1}
@@ -968,12 +1029,12 @@ export default function PracticePage() {
                   {!viewingHistory && !viewResult && (
                     <>
                       <div className="small muted mb-8">
-                        计算分析题 / 综合题不自动判分：可以先写下自己的答案（仅保存在本机），再查看参考答案自评对错。
+                        计算分析题 / 综合题 / 简答题不自动判分：可以先写下自己的答案（仅保存在本机），再查看参考答案自评对错。
                       </div>
                       <textarea
                         className="textarea subjective-input"
                         rows={7}
-                        placeholder="我的答案 / 计算过程（可选，不写也可以直接看参考答案）"
+                        placeholder="我的答案 / 解答过程（可选，不写也可以直接看参考答案）"
                         value={subjectiveText}
                         onChange={(e) => setSubjectiveText(e.target.value)}
                         aria-label="我的答案"
@@ -1012,13 +1073,14 @@ export default function PracticePage() {
                 </div>
               )}
 
-              {!viewResult && !viewingHistory && isChoiceKind(viewQuestion.kind) && (
+              {!viewResult && !viewingHistory && isObjectiveKind(viewQuestion.kind) && (
                 <div className="row row-wrap mt-16">
                   <button type="button" className="btn btn-primary btn-lg" onClick={() => void submit()} disabled={submitting || selected.length === 0}>
                     {submitting ? '提交中…' : '提交答案'} <span className="kbd">Enter</span>
                   </button>
                   <span className="small muted">
-                    已选：{selected.length > 0 ? selected.join('、') : '无'}（{viewQuestion.kind === 'multiple_choice' ? '多选：需全部选对才得分' : '单选'}）
+                    已选：{selected.length > 0 ? formatAnswerKeys(viewQuestion.kind, selected) : '无'}（
+                    {viewQuestion.kind === 'multiple_choice' ? '多选：需全部选对才得分' : viewQuestion.kind === 'true_false' ? '判断题：正确 / 错误' : '单选'}）
                   </span>
                 </div>
               )}
@@ -1051,8 +1113,8 @@ export default function PracticePage() {
                         </>
                       ) : (
                         <>
-                          <span className="chip">我的答案：{viewResult.selectedKeys.join('、') || '未作答'}</span>
-                          <span className="chip">正确答案：{viewResult.correctKeys.join('、') || '（缺失）'}</span>
+                          <span className="chip">我的答案：{formatAnswerKeys(viewQuestion.kind, viewResult.selectedKeys) || '未作答'}</span>
+                          <span className="chip">正确答案：{formatAnswerKeys(viewQuestion.kind, viewResult.correctKeys) || '（缺失）'}</span>
                         </>
                       )}
                       <span className="badge badge-gray">错题状态：{WRONG_STATUS_LABELS[viewResult.wrongStatus]}</span>
@@ -1195,7 +1257,7 @@ export default function PracticePage() {
             <span><i className="sheet-dot dot-current" /> 当前</span>
             <span><i className="sheet-dot dot-unanswered" /> 未答</span>
           </div>
-          <div className="small muted mt-8">计算分析题 / 综合题按「自评」结果着色。</div>
+          <div className="small muted mt-8">计算分析题 / 综合题 / 简答题按「自评」结果着色。</div>
         </aside>
       </div>
 

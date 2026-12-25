@@ -35,7 +35,7 @@ function stat(over: Partial<ChapterStatDto>): ChapterStatDto {
   };
 }
 
-function sampleStats(): StatsDto {
+function sampleChapters(): ChapterStatDto[] {
   const acc1 = stat({ chapterId: 'c1', chapterTitle: '第一章 总论', answeredCount: 4, correctCount: 3, correctRate: 0.75, wrongCount: 2 });
   const acc2 = stat({ chapterId: 'c2', chapterTitle: '第二章 存货', questionCount: 12, confirmedCount: 12 });
   const tax1 = stat({
@@ -60,19 +60,25 @@ function sampleStats(): StatsDto {
     questionCount: 8,
     confirmedCount: 8,
   });
+  return [acc1, acc2, tax1, dao1];
+}
+
+function sampleStats(chapters: ChapterStatDto[] = sampleChapters()): StatsDto {
+  const totalAttempts = chapters.reduce((n, c) => n + c.answeredCount, 0);
+  const totalCorrect = chapters.reduce((n, c) => n + c.correctCount, 0);
   return {
     totalQuestions: 70,
     confirmedQuestions: 70,
-    totalAttempts: 6,
+    totalAttempts,
     uniqueAnswered: 3,
-    correctRate: 4 / 6,
-    wrongActive: 3,
-    chapters: [acc1, acc2, tax1, dao1],
-    topWrongChapters: [tax1, acc1],
+    correctRate: totalAttempts > 0 ? totalCorrect / totalAttempts : null,
+    wrongActive: chapters.reduce((n, c) => n + c.wrongCount, 0),
+    chapters,
+    topWrongChapters: [...chapters].sort((a, b) => b.wrongCount - a.wrongCount).slice(0, 2),
   };
 }
 
-describe('StatsPage（统计：按一级学科 / 二级平台 / 三级科目 分级区分）', () => {
+describe('StatsPage（统计：按一级学科 / 二级平台 / 三级科目 分级，可折叠展开）', () => {
   beforeEach(() => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
@@ -81,64 +87,115 @@ describe('StatsPage（统计：按一级学科 / 二级平台 / 三级科目 分
     });
   });
 
-  it('章节明细按三级目录分级：一级学科行 → 二级平台行 → 三级科目行 → 章节行，层级颜色与汇总正确；错题 Top 显示彩色目录', async () => {
+  it('默认展开有做题记录的层级、折叠没有记录的层级；错题 Top 章节已移除', async () => {
     renderWithApp(<StatsPage />, makeAppValue());
     expect(await screen.findByText('章节明细')).toBeInTheDocument();
     expect(screen.getByText(/按 一级学科 \/ 二级平台 \/ 三级科目 分级：1 学科 · 2 平台 · 3 科目/)).toBeInTheDocument();
+    // 错题 Top 章节卡片已删除
+    expect(screen.queryByText('错题 Top 章节')).toBeNull();
     const table = screen.getByRole('table');
 
-    // 一级 · 学科：1 行
+    // 一级 · 学科：有做题记录 → 默认展开，2 个平台都显示出来
     const l1 = [...table.querySelectorAll('tr.stat-level-1')];
     expect(l1).toHaveLength(1);
-    expect(l1[0].textContent).toContain('一级 · 学科');
     expect(l1[0].textContent).toContain('注册会计师');
     expect(l1[0].textContent).toContain('2 个平台 · 已做 6 题 · 错题 5');
-
-    // 二级 · 平台：斯尔、东奥 2 行
     const l2 = [...table.querySelectorAll('tr.stat-level-2')];
-    expect(l2).toHaveLength(2);
-    expect(l2[0].textContent).toContain('二级 · 平台');
-    expect(l2[0].textContent).toContain('斯尔');
-    expect(l2[0].textContent).toContain('2 个科目 · 已做 6 题 · 错题 5');
-    expect(l2[1].textContent).toContain('东奥');
-    expect(l2[1].textContent).toContain('1 个科目 · 已做 0 题');
+    expect(l2.map((r) => r.querySelector('.stat-level-title')?.textContent)).toEqual(['斯尔', '东奥']);
+    expect(screen.getByRole('button', { name: '收起学科 注册会计师' })).toHaveAttribute('aria-expanded', 'true');
 
-    // 三级 · 科目：斯尔/会计、斯尔/税法、东奥/会计 3 行
+    // 二级 · 平台：斯尔有记录（展开），东奥 0 记录（默认折叠）
+    expect(screen.getByRole('button', { name: '收起平台 注册会计师 / 斯尔' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: '展开平台 注册会计师 / 东奥' })).toHaveAttribute('aria-expanded', 'false');
+    // 三级 · 科目：只显示斯尔（有记录）的会计与税法；东奥/会计折叠未渲染
     const l3 = [...table.querySelectorAll('tr.stat-level-3')];
-    expect(l3).toHaveLength(3);
-    expect(l3[0].textContent).toContain('三级 · 科目');
-    expect(l3[0].textContent).toContain('会计');
+    expect(l3.map((r) => r.querySelector('.stat-level-title')?.textContent)).toEqual(['会计', '税法']);
     expect(l3[0].textContent).toContain('2 章 · 已做 4 题 · 错题 2');
-    expect(l3[1].textContent).toContain('税法');
     expect(l3[1].textContent).toContain('1 章 · 已做 2 题 · 错题 3');
-    expect(l3[2].textContent).toContain('会计');
-    expect(l3[2].textContent).toContain('1 章 · 已做 0 题');
-
-    // 完整行顺序：学科 → 平台 → 科目 → 章节；四个章节分别落在各自三级科目之后
-    const rows = [...within(table).getAllByRole('rowgroup')[1].querySelectorAll('tr')];
-    expect(rows.filter((r) => r.classList.contains('stat-level-1'))).toHaveLength(1);
-    expect(rows.filter((r) => r.classList.contains('stat-level-2'))).toHaveLength(2);
-    expect(rows.filter((r) => r.classList.contains('stat-level-3'))).toHaveLength(3);
-    const chapterRows = rows.filter((r) => r.classList.contains('stat-chapter-row'));
-    expect(chapterRows).toHaveLength(4);
-    expect(chapterRows.map((r) => r.querySelector('.stat-chapter-title')?.textContent)).toEqual([
+    // 章节行只渲染展开的科目：会计两章 + 税法一章；东奥第一章不显示
+    const chapterRows = () => [...table.querySelectorAll('tr.stat-chapter-row')];
+    expect(chapterRows().map((r) => r.querySelector('.stat-chapter-title')?.textContent)).toEqual([
       '第一章 总论',
       '第二章 存货',
       '第一章 税法总论',
-      '第一章 会计概述',
     ]);
-    // 分级视图下章节行不再重复写目录（目录由上面的三级标题行表达）
-    expect(chapterRows[0].textContent).not.toContain('注册会计师');
+    expect(screen.queryByText('第一章 会计概述')).toBeNull();
 
-    // 错题 Top 章节：用三级颜色标注 学科 / 平台 / 科目
-    const topCard = screen.getByText('错题 Top 章节').closest('.card') as HTMLElement;
-    expect(within(topCard).getByText('第一章 税法总论')).toBeInTheDocument();
-    const paths = [...topCard.querySelectorAll('.scope-path')].map((el) => el.textContent);
-    expect(paths).toEqual(['注册会计师 / 斯尔 / 税法', '注册会计师 / 斯尔 / 会计']);
-    const firstPath = topCard.querySelector('.scope-path') as HTMLElement;
-    expect(firstPath.querySelector('.level-color-1')?.textContent).toBe('注册会计师');
-    expect(firstPath.querySelector('.level-color-2')?.textContent).toBe('斯尔');
-    expect(firstPath.querySelector('.level-color-3')?.textContent).toBe('税法');
+    // 展开东奥平台 → 出现 东奥/会计 科目行（0 记录默认折叠，不显示它的章节）
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 注册会计师 / 东奥' }));
+    expect(screen.getByRole('button', { name: '展开科目 东奥 / 会计' })).toHaveAttribute('aria-expanded', 'false');
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(3);
+    expect(screen.queryByText('第一章 会计概述')).toBeNull();
+    // 展开 东奥/会计 科目 → 显示章节
+    await userEvent.click(screen.getByRole('button', { name: '展开科目 东奥 / 会计' }));
+    expect(screen.getByText('第一章 会计概述')).toBeInTheDocument();
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(4);
+  });
+
+  it('可逐级折叠 / 展开，也可一键全部折叠 / 全部展开', async () => {
+    renderWithApp(<StatsPage />, makeAppValue());
+    expect(await screen.findByText('章节明细')).toBeInTheDocument();
+    const table = screen.getByRole('table');
+
+    // 收起学科 → 只剩一级学科行
+    await userEvent.click(screen.getByRole('button', { name: '收起学科 注册会计师' }));
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: '展开学科 注册会计师' })).toHaveAttribute('aria-expanded', 'false');
+
+    // 再展开学科 → 平台恢复，且之前默认展开的斯尔仍保持展开
+    await userEvent.click(screen.getByRole('button', { name: '展开学科 注册会计师' }));
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(2);
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(2);
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(3);
+
+    // 收起斯尔 / 会计 → 会计两章隐藏，税法章节和 东奥 平台行仍在
+    await userEvent.click(screen.getByRole('button', { name: '收起科目 斯尔 / 会计' }));
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(1);
+    expect(screen.queryByText('第一章 总论')).toBeNull();
+    expect(screen.getByText('第一章 税法总论')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开科目 斯尔 / 会计' })).toHaveAttribute('aria-expanded', 'false');
+
+    // 全部折叠 → 只剩一级学科行
+    await userEvent.click(screen.getByRole('button', { name: '全部折叠' }));
+    expect(table.querySelectorAll('tr.stat-level-1')).toHaveLength(1);
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(0);
+
+    // 全部展开 → 4 个章节全部可见
+    await userEvent.click(screen.getByRole('button', { name: '全部展开' }));
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(2);
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(3);
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(4);
+    expect(screen.getByText('第一章 会计概述')).toBeInTheDocument();
+  });
+
+  it('完全没有做题记录的学科默认折叠：只显示一级学科行，逐级点开才看到下级', async () => {
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'get_stats') return sampleStats(sampleChapters().map((c) => ({ ...c, answeredCount: 0, correctCount: 0, correctRate: null, wrongCount: 0 }))) as never;
+      return null as never;
+    });
+    renderWithApp(<StatsPage />, makeAppValue());
+    expect(await screen.findByText('章节明细')).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    // 默认只有一级学科 1 行，平台 / 科目 / 章节全部折叠
+    expect(table.querySelectorAll('tr.stat-level-1')).toHaveLength(1);
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(0);
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: '展开学科 注册会计师' }));
+    expect(table.querySelectorAll('tr.stat-level-2')).toHaveLength(2);
+    // 斯尔 0 记录 → 科目仍折叠
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 注册会计师 / 斯尔' }));
+    expect(table.querySelectorAll('tr.stat-level-3')).toHaveLength(2);
+    // 会计 0 记录 → 章节仍折叠
+    expect(table.querySelectorAll('tr.stat-chapter-row')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: '展开科目 斯尔 / 会计' }));
+    expect([...table.querySelectorAll('tr.stat-chapter-row .stat-chapter-title')].map((e) => e.textContent)).toEqual(['第一章 总论', '第二章 存货']);
   });
 
   it('切换「按错题数排序」后取消分级，按错题数降序，每行标注彩色目录；可切回「按目录层级」', async () => {
@@ -162,6 +219,7 @@ describe('StatsPage（统计：按一级学科 / 二级平台 / 三级科目 分
     await userEvent.click(screen.getByRole('button', { name: '按目录层级' }));
     expect(table.querySelectorAll('tr.stat-level-1').length).toBe(1);
     expect(table.querySelectorAll('tr.stat-level-2').length).toBe(2);
-    expect(table.querySelectorAll('tr.stat-level-3').length).toBe(3);
+    // 回到分级视图：默认展开有记录的斯尔（2 个科目），东奥 0 记录仍折叠
+    expect(table.querySelectorAll('tr.stat-level-3').length).toBe(2);
   });
 });

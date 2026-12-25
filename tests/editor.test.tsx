@@ -227,4 +227,77 @@ describe('QuestionEditPage（改题：选题修改答案与解析）', () => {
     expect(chap).toHaveValue('ch30');
     expect(screen.getByRole('option', { name: '第一章 中级总论（6 题）' })).toBeInTheDocument();
   });
+
+  it('判断题点选「正确 / 错误」保存 T/F；简答题按主观题编辑参考答案与解析', async () => {
+    const tf: QuestionDto = {
+      ...single,
+      id: 'q-tf',
+      displayNo: '2.1',
+      kind: 'true_false',
+      stem: '企业应当以权责发生制为基础进行会计确认、计量和报告。（  ）',
+      options: [],
+      correctKeys: ['T'],
+      explanation: '判断题解析',
+    };
+    const sa: QuestionDto = {
+      ...single,
+      id: 'q-sa',
+      displayNo: '2.2',
+      kind: 'short_answer',
+      stem: '简述会计基本假设的内容。',
+      options: [],
+      correctKeys: [],
+      explanation: '会计基本假设包括会计主体、持续经营、会计分期和货币计量。',
+    };
+    const store: QuestionDto[] = [structuredClone(tf), structuredClone(sa)];
+    callMock.mockImplementation(async (name: string, args?: any) => {
+      if (name === 'search_questions') return store.map((q) => structuredClone(q)) as never;
+      if (name === 'update_question_answer') {
+        const q = store.find((x) => x.id === args.questionId)!;
+        q.correctKeys = args.correctKeys;
+        q.explanation = args.explanation;
+        q.revision += 1;
+        return structuredClone(q) as never;
+      }
+      return null as never;
+    });
+    const value = makeAppValue();
+    renderWithApp(<QuestionEditPage />, value);
+
+    await screen.findByRole('option', { name: /2\.1/ });
+    if (!screen.queryByText('正确答案')) await userEvent.click(screen.getByRole('option', { name: /2\.1/ }));
+    // 判断题：显示 正确 / 错误 两个按钮，初始答案为 T（正确）
+    expect(screen.getByRole('button', { name: '正确' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '错误' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('当前答案：正确')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '错误' }));
+    expect(screen.getByRole('button', { name: '错误' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '正确' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('当前答案：错误')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '保存答案与解析' }));
+    await waitFor(() =>
+      expect(callMock).toHaveBeenCalledWith('update_question_answer', {
+        questionId: 'q-tf',
+        correctKeys: ['F'],
+        explanation: '判断题解析',
+      }),
+    );
+    await waitFor(() => expect(value.toast).toHaveBeenCalledWith('已保存题 2.1 的答案与解析', 'success'));
+
+    // 简答题：没有选项，编辑参考答案与解析
+    await userEvent.click(screen.getByRole('option', { name: /2\.2/ }));
+    expect(await screen.findByLabelText('参考答案与解析')).toHaveValue('会计基本假设包括会计主体、持续经营、会计分期和货币计量。');
+    expect(screen.getByText(/简答题没有选项答案/)).toBeInTheDocument();
+    expect(screen.queryByText('正确答案')).toBeNull();
+    await userEvent.type(screen.getByLabelText('参考答案与解析'), '\n补充：还包括记账本位币。');
+    await userEvent.click(screen.getByRole('button', { name: '保存答案与解析' }));
+    await waitFor(() =>
+      expect(callMock).toHaveBeenCalledWith('update_question_answer', {
+        questionId: 'q-sa',
+        correctKeys: [],
+        explanation: '会计基本假设包括会计主体、持续经营、会计分期和货币计量。\n补充：还包括记账本位币。',
+      }),
+    );
+    await waitFor(() => expect(value.toast).toHaveBeenCalledWith('已保存题 2.2 的参考答案与解析', 'success'));
+  });
 });

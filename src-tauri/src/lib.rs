@@ -47,8 +47,12 @@ pub fn run() {
                 http: None,
             })
             .map_err(|e| format!("初始化本地数据失败：{}", e.user_message))?;
-            // 每日首次启动自动备份（内部有节流与失败忽略）
-            let _ = services::backup_service::auto_backup(&ctx, "startup");
+            // 启动自动备份改为窗口出现后的后台任务（只备份数据库快照；20 小时内不重复），不再阻塞打开软件
+            let backup_ctx = Arc::clone(&ctx);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let _ = services::backup_service::auto_backup(&backup_ctx, "startup");
+            });
             app.manage(ctx);
             Ok(())
         })

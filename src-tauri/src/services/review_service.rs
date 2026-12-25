@@ -117,9 +117,13 @@ pub fn update_question_answer(
                 }
                 _ => {}
             }
+        } else if q.kind.is_true_false() {
+            if keys.len() != 1 || !matches!(keys[0].as_str(), "T" | "F") {
+                return Err(AppError::validation("判断题答案只能是「正确」或「错误」"));
+            }
         } else if q.kind.is_subjective() {
             if !keys.is_empty() {
-                return Err(AppError::validation("计算分析题/综合题没有选项答案，请直接编辑参考答案与解析"));
+                return Err(AppError::validation("主观题没有选项答案，请直接编辑参考答案与解析"));
             }
             if expl.is_none() {
                 return Err(AppError::validation("参考答案/解析不能为空"));

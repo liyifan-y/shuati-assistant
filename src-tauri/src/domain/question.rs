@@ -7,8 +7,10 @@ use crate::error::{AppError, AppResult};
 pub enum QuestionKind {
     SingleChoice,
     MultipleChoice,
+    TrueFalse,
     Calculation,
     Comprehensive,
+    ShortAnswer,
     Unsupported,
 }
 
@@ -17,8 +19,10 @@ impl QuestionKind {
         match self {
             QuestionKind::SingleChoice => "single_choice",
             QuestionKind::MultipleChoice => "multiple_choice",
+            QuestionKind::TrueFalse => "true_false",
             QuestionKind::Calculation => "calculation",
             QuestionKind::Comprehensive => "comprehensive",
+            QuestionKind::ShortAnswer => "short_answer",
             QuestionKind::Unsupported => "unsupported",
         }
     }
@@ -26,19 +30,29 @@ impl QuestionKind {
         match s {
             "single_choice" => Some(Self::SingleChoice),
             "multiple_choice" => Some(Self::MultipleChoice),
+            "true_false" => Some(Self::TrueFalse),
             "calculation" => Some(Self::Calculation),
             "comprehensive" => Some(Self::Comprehensive),
+            "short_answer" => Some(Self::ShortAnswer),
             "unsupported" => Some(Self::Unsupported),
             _ => None,
         }
     }
-    /// 客观选择题（可自动判分）
+    /// 字母选项的客观选择题（A/B/C/D，可自动判分）
     pub fn is_choice(&self) -> bool {
         matches!(self, QuestionKind::SingleChoice | QuestionKind::MultipleChoice)
     }
-    /// 主观题（计算分析题/综合题，查看参考答案后自评）
+    /// 判断题（正确 T / 错误 F，无字母选项，可自动判分）
+    pub fn is_true_false(&self) -> bool {
+        matches!(self, QuestionKind::TrueFalse)
+    }
+    /// 可自动判分的客观题（单选 / 多选 / 判断）
+    pub fn is_objective(&self) -> bool {
+        self.is_choice() || self.is_true_false()
+    }
+    /// 主观题（计算分析题/综合题/简答题，查看参考答案后自评）
     pub fn is_subjective(&self) -> bool {
-        matches!(self, QuestionKind::Calculation | QuestionKind::Comprehensive)
+        matches!(self, QuestionKind::Calculation | QuestionKind::Comprehensive | QuestionKind::ShortAnswer)
     }
 }
 
@@ -712,6 +726,13 @@ pub fn derive_content_warnings(q: &QuestionDto) -> Vec<WarningCode> {
         } else if correct.iter().any(|k| !option_keys.contains(k)) {
             add(WarningCode::AnswerNotInOptions);
         }
+    } else if q.kind.is_true_false() {
+        // 判断题：答案只能是 T（正确）/ F（错误）之一
+        if correct.is_empty() {
+            add(WarningCode::AnswerMissing);
+        } else if correct.len() != 1 || !matches!(correct[0].as_str(), "T" | "F") {
+            add(WarningCode::AnswerNotInOptions);
+        }
     }
     if stem_has_answer_marker(&q.stem) {
         add(WarningCode::PossibleAnswerInStem);
@@ -748,9 +769,9 @@ pub fn combine_warnings(existing: &[WarningCode], derived: &[WarningCode], rules
     out
 }
 
-/// 客观题判分：单选唯一正确选项；多选集合完全一致。None = 不可自动判分。
+/// 客观题判分：单选/判断唯一正确项；多选集合完全一致。None = 不可自动判分。
 pub fn grade_choice(kind: QuestionKind, correct_keys: &[String], selected_keys: &[String]) -> Option<bool> {
-    if !kind.is_choice() {
+    if !kind.is_objective() {
         return None;
     }
     let correct = normalize_keys(correct_keys);
@@ -795,8 +816,8 @@ pub fn validate_question_for_save(
         }
         keys.push(k);
     }
-    if kind.is_subjective() && !options.is_empty() {
-        return Err(AppError::validation("计算分析题/综合题不应包含选项"));
+    if (kind.is_subjective() || kind.is_true_false()) && !options.is_empty() {
+        return Err(AppError::validation("判断题/主观题不应包含选项"));
     }
     Ok(())
 }
@@ -906,6 +927,13 @@ mod tests {
         assert_eq!(grade_choice(QuestionKind::SingleChoice, &["B".into()], &["B".into()]), Some(true));
         assert_eq!(grade_choice(QuestionKind::SingleChoice, &["B".into()], &["A".into()]), Some(false));
         assert_eq!(grade_choice(QuestionKind::SingleChoice, &[], &["A".into()]), Some(false));
+        // 判断题：T=正确 / F=错误，唯一答案
+        assert_eq!(grade_choice(QuestionKind::TrueFalse, &["T".into()], &["T".into()]), Some(true));
+        assert_eq!(grade_choice(QuestionKind::TrueFalse, &["T".into()], &["F".into()]), Some(false));
+        assert_eq!(grade_choice(QuestionKind::TrueFalse, &["T".into()], &[]), Some(false));
+        assert_eq!(grade_choice(QuestionKind::TrueFalse, &["T".into()], &["T".into(), "F".into()]), Some(false));
+        // 主观题（计算分析 / 综合 / 简答）不自动判分
+        assert_eq!(grade_choice(QuestionKind::ShortAnswer, &[], &[]), None);
         assert_eq!(grade_choice(QuestionKind::Unsupported, &[], &["A".into()]), None);
     }
 

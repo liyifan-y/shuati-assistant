@@ -511,12 +511,58 @@ pub fn chapter_counts(conn: &Connection, chapter_id: &str) -> AppResult<(i64, i6
     Ok((total, confirmed, pending, flagged, jobs))
 }
 
-/// 组装完整目录树：学科 -> 平台 -> 科目 -> 资料 -> 章节（带计数）
+/// 组装完整目录树：学科 -> 平台 -> 科目 -> 资料 -> 章节（带计数）。
+/// 启动时只加载这一份「目录 + 章节计数」摘要，不加载任何题干/选项/解析；
+/// 题目状态计数与任务数各用一条聚合查询取回，避免逐章 N+1 查询拖慢启动。
 pub fn get_catalogue_tree(conn: &Connection) -> AppResult<CatalogueTree> {
+    use std::collections::HashMap;
+
     let disciplines = list_disciplines(conn)?;
     let platforms = list_platforms(conn)?;
     let subjects = list_subjects(conn)?;
     let materials = list_materials(conn)?;
+
+    // 所有章节的题目计数（总数 / 已确认 / 待校对 / 标疑）一次 GROUP BY 取回
+    let mut q_counts: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT chapter_id, COUNT(*),
+                    COALESCE(SUM(CASE WHEN review_status = 'confirmed' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN review_status = 'pending' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN review_status = 'flagged' THEN 1 ELSE 0 END), 0)
+             FROM questions
+             WHERE deleted_at IS NULL
+             GROUP BY chapter_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            q_counts.insert(
+                r.get::<_, String>(0)?,
+                (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?),
+            );
+        }
+    }
+    let mut job_counts: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT chapter_id, COUNT(*) FROM parse_jobs GROUP BY chapter_id")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            job_counts.insert(r.get::<_, String>(0)?, r.get::<_, i64>(1)?);
+        }
+    }
+    // 所有章节一次取回，按所属资料分组（保持 章节 sort_index, created_at 顺序）
+    let mut chapters_by_material: HashMap<String, Vec<ChapterDto>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, material_id, title, page_start, page_end, sort_index FROM chapters ORDER BY material_id, sort_index, created_at",
+        )?;
+        let mut rows = stmt.query_map([], row_to_chapter)?;
+        while let Some(c) = rows.next() {
+            let c = c?;
+            chapters_by_material.entry(c.material_id.clone()).or_default().push(c);
+        }
+    }
+
     let mut disc_nodes: Vec<DisciplineNode> = Vec::new();
     for d in disciplines {
         let mut platform_nodes: Vec<PlatformNode> = Vec::new();
@@ -526,10 +572,11 @@ pub fn get_catalogue_tree(conn: &Connection) -> AppResult<CatalogueTree> {
                 let mut mat_nodes: Vec<MaterialNode> = Vec::new();
                 for m in materials.iter().filter(|m| m.platform_id == p.id && m.subject_id == s.id) {
                     let sources = super::source_repo::list_sources(conn, &m.id)?;
-                    let chapters = list_chapters(conn, &m.id)?;
-                    let mut chapter_nodes = Vec::new();
+                    let chapters = chapters_by_material.remove(&m.id).unwrap_or_default();
+                    let mut chapter_nodes = Vec::with_capacity(chapters.len());
                     for c in chapters {
-                        let (total, confirmed, pending, flagged, jobs) = chapter_counts(conn, &c.id)?;
+                        let (total, confirmed, pending, flagged) = q_counts.get(&c.id).copied().unwrap_or((0, 0, 0, 0));
+                        let jobs = job_counts.get(&c.id).copied().unwrap_or(0);
                         chapter_nodes.push(ChapterNode {
                             chapter: c,
                             question_count: total,

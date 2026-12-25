@@ -22,7 +22,7 @@ pub fn submit_answer(
     self_correct: Option<bool>,
     user_answer: Option<String>,
 ) -> AppResult<GradeResult> {
-    let _ = crate::services::backup_service::auto_backup(&state, "before_attempt");
+    // 作答不再触发整库自动备份：避免每次答题卡顿（数据库已由启动自动备份 / 手动备份 / 入库前备份保护）
     practice_service::submit_answer(&state, &session_id, &question_id, &selected_keys, self_correct, user_answer.as_deref())
 }
 

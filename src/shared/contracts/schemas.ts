@@ -68,6 +68,9 @@ export const questionDtoSchema = z
     if (q.kind === 'single_choice' && correct.length > 1) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correctKeys'], message: '单选题不能有多个正确答案' });
     }
+    if (q.kind === 'true_false' && correct.length > 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correctKeys'], message: '判断题只能有一个正确答案（T 或 F）' });
+    }
   });
 
 export type SafeParseResult<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -171,7 +174,7 @@ const looseString = z
 
 export const aiQuestionSchema = z.object({
   displayNo: looseString,
-  kind: z.enum(['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported']),
+  kind: z.enum(['single_choice', 'multiple_choice', 'true_false', 'calculation', 'comprehensive', 'short_answer', 'unsupported']),
   stem: looseString,
   options: z
     .array(z.object({ key: looseString, text: z.union([z.string(), z.number()]).transform((v) => String(v)) }))
@@ -233,6 +236,10 @@ export function deriveQuestionWarnings(q: Pick<QuestionDto, 'kind' | 'stem' | 'o
     } else if (correct.some((k) => !optionKeys.includes(k))) {
       add('answer_not_in_options');
     }
+  } else if (q.kind === 'true_false') {
+    // 判断题：答案只能是 T（正确）/ F（错误）之一
+    if (correct.length === 0) add('answer_missing');
+    else if (correct.length !== 1 || !['T', 'F'].includes(correct[0])) add('answer_not_in_options');
   }
   if (ANSWER_MARKER_RE.test(q.stem)) add('possible_answer_in_stem');
   if (EXPLANATION_MARKER_RE.test(q.stem)) add('possible_explanation_in_stem');
@@ -245,7 +252,7 @@ export function deriveQuestionWarnings(q: Pick<QuestionDto, 'kind' | 'stem' | 'o
  * 返回 null 表示不可自动判分（主观题/不支持题型）。
  */
 export function gradeChoice(kind: QuestionKind, correctKeys: readonly string[], selectedKeys: readonly string[]): boolean | null {
-  if (kind !== 'single_choice' && kind !== 'multiple_choice') return null;
+  if (kind !== 'single_choice' && kind !== 'multiple_choice' && kind !== 'true_false') return null;
   const correct = normalizeKeys(correctKeys);
   const selected = normalizeKeys(selectedKeys);
   if (correct.length === 0) return false; // 答案缺失时不可判对

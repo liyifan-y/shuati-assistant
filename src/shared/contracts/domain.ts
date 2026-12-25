@@ -4,7 +4,7 @@
  * Rust 侧 src-tauri/src/domain/* 使用 serde(rename_all = "camelCase") 与此一一对应。
  */
 
-export type QuestionKind = 'single_choice' | 'multiple_choice' | 'calculation' | 'comprehensive' | 'unsupported';
+export type QuestionKind = 'single_choice' | 'multiple_choice' | 'true_false' | 'calculation' | 'comprehensive' | 'short_answer' | 'unsupported';
 export type ReviewStatus = 'pending' | 'confirmed' | 'flagged';
 export type SourceRole = 'question' | 'answer' | 'mixed';
 export type DocumentType = 'text' | 'scanned' | 'mixed';
@@ -12,19 +12,35 @@ export type QuestionTag = 'important' | 'doubtful' | 'mastered';
 export type WrongStatus = 'none' | 'active' | 'mastered' | 'removed';
 export type WrongAction = 'mastered' | 'remove' | 'keep';
 
-export const QUESTION_KINDS: readonly QuestionKind[] = ['single_choice', 'multiple_choice', 'calculation', 'comprehensive', 'unsupported'];
+export const QUESTION_KINDS: readonly QuestionKind[] = [
+  'single_choice',
+  'multiple_choice',
+  'true_false',
+  'calculation',
+  'comprehensive',
+  'short_answer',
+  'unsupported',
+];
 export const REVIEW_STATUSES: readonly ReviewStatus[] = ['pending', 'confirmed', 'flagged'];
 export const SOURCE_ROLES: readonly SourceRole[] = ['question', 'answer', 'mixed'];
 export const DOCUMENT_TYPES: readonly DocumentType[] = ['text', 'scanned', 'mixed'];
 export const QUESTION_TAGS: readonly QuestionTag[] = ['important', 'doubtful', 'mastered'];
 
-/** 客观选择题（自动判分） */
+/** 字母选项的客观选择题（A–D，自动判分） */
 export function isChoiceKind(kind: QuestionKind): boolean {
   return kind === 'single_choice' || kind === 'multiple_choice';
 }
-/** 计算分析题 / 综合题（查看参考答案后自评） */
+/** 判断题（正确 T / 错误 F，无字母选项，自动判分） */
+export function isTrueFalseKind(kind: QuestionKind): boolean {
+  return kind === 'true_false';
+}
+/** 可自动判分的客观题：单选 / 多选 / 判断 */
+export function isObjectiveKind(kind: QuestionKind): boolean {
+  return isChoiceKind(kind) || isTrueFalseKind(kind);
+}
+/** 主观题：计算分析题 / 综合题 / 简答题（查看参考答案后自评） */
 export function isSubjectiveKind(kind: QuestionKind): boolean {
-  return kind === 'calculation' || kind === 'comprehensive';
+  return kind === 'calculation' || kind === 'comprehensive' || kind === 'short_answer';
 }
 
 export const WARNING_CODES = [

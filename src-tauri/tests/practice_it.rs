@@ -358,3 +358,77 @@ async fn delete_practice_session_removes_session_and_attempts() {
     let qs = ctx.with_db(|c| question_repo::list_questions_by_chapter(c, &ch)).unwrap();
     assert_eq!(qs.len(), 6);
 }
+
+#[test]
+fn true_false_and_short_answer_kinds_practice_grade_and_edit() {
+    if !python_ready() {
+        return;
+    }
+    let root = temp_dir("practice-tf-sa");
+    let ctx = ctx_plain(&root);
+    let (_mid, src, chapters) = setup_text_material(&ctx, &[("第一章 测试题型", 2, 3)]);
+    let ch = chapters[0].id.clone();
+    let insert = |display_no: &str, kind: QuestionKind, keys: &[&str], stem: &str, explanation: Option<&str>, sort_index: i64| {
+        ctx.with_db(|c| {
+            question_repo::insert_question(
+                c,
+                &question_repo::NewQuestion {
+                    chapter_id: ch.clone(),
+                    display_no: display_no.to_string(),
+                    kind,
+                    stem: stem.to_string(),
+                    options: vec![],
+                    correct_keys: keys.iter().map(|k| k.to_string()).collect(),
+                    explanation: explanation.map(|s| s.to_string()),
+                    warnings: vec![],
+                    confidence: Some(1.0),
+                    sort_index,
+                    origin: "manual".into(),
+                    origin_job_id: None,
+                    sources: vec![SourceRef { source_id: src.id.clone(), role: SourceRole::Question, page_start: 2, page_end: 2, excerpt: None }],
+                },
+            )
+        })
+        .unwrap()
+    };
+    let tf = insert("1.1", QuestionKind::TrueFalse, &["T"], "企业应当以权责发生制为基础进行会计确认、计量和报告。", Some("该说法正确。"), 0);
+    let sa = insert("1.2", QuestionKind::ShortAnswer, &[], "简述会计基本假设的内容。", Some("会计基本假设包括会计主体、持续经营、会计分期和货币计量。"), 1);
+    assert_eq!(review_service::confirm_chapter(&ctx, &ch, true).unwrap(), 2);
+
+    // 改题校验：判断题只接受单个 T / F；简答题不接受选项答案且参考答案不能为空
+    assert!(review_service::update_question_answer(&ctx, &tf.id, vec!["A".into()], None).is_err());
+    assert!(review_service::update_question_answer(&ctx, &tf.id, vec!["T".into(), "F".into()], None).is_err());
+    let tf_updated = review_service::update_question_answer(&ctx, &tf.id, vec!["f".into()], Some("改为错误。".into())).unwrap();
+    assert_eq!(tf_updated.correct_keys, vec!["F".to_string()]);
+    assert_eq!(tf_updated.explanation.as_deref(), Some("改为错误。"));
+    assert!(review_service::update_question_answer(&ctx, &sa.id, vec!["T".into()], Some("x".into())).is_err());
+    assert!(review_service::update_question_answer(&ctx, &sa.id, vec![], Some("  ".into())).is_err());
+    let sa_updated = review_service::update_question_answer(&ctx, &sa.id, vec![], Some("新的参考答案。".into())).unwrap();
+    assert!(sa_updated.correct_keys.is_empty());
+    assert_eq!(sa_updated.explanation.as_deref(), Some("新的参考答案。"));
+
+    // 刷题：判断题自动判分（当前正确答案已改为 F）
+    let filter = PracticeFilter { chapter_id: Some(ch.clone()), ..Default::default() };
+    let session = practice_service::start_practice(&ctx, filter, PracticeMode::Practice, None).unwrap();
+    assert_eq!(session.total_questions, 2);
+    let q1 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
+    assert_eq!(q1.kind, QuestionKind::TrueFalse);
+    // 选 T 判错（正确答案 F）；空/非法 key 拒绝
+    assert!(practice_service::submit_answer(&ctx, &session.id, &q1.id, &[], None, None).is_err());
+    assert!(practice_service::submit_answer(&ctx, &session.id, &q1.id, &["A".into()], None, None).is_err());
+    let r1 = practice_service::submit_answer(&ctx, &session.id, &q1.id, &["T".into()], None, None).unwrap();
+    assert!(!r1.is_correct);
+    assert_eq!(r1.selected_keys, vec!["T".to_string()]);
+    assert_eq!(r1.correct_keys, vec!["F".to_string()]);
+
+    // 简答题：必须先自评；未自评拒绝，自评 true 记为正确并保存作答文本
+    let q2 = practice_service::get_next_question(&ctx, &session.id).unwrap().unwrap();
+    assert_eq!(q2.kind, QuestionKind::ShortAnswer);
+    let err = practice_service::submit_answer(&ctx, &session.id, &q2.id, &[], None, Some("我的答案")).unwrap_err();
+    assert_eq!(err.code, "validation_error");
+    let r2 = practice_service::submit_answer(&ctx, &session.id, &q2.id, &[], Some(true), Some("会计主体、持续经营、会计分期、货币计量")).unwrap();
+    assert!(r2.is_correct);
+    assert!(r2.selected_keys.is_empty());
+    assert_eq!(r2.user_answer.as_deref(), Some("会计主体、持续经营、会计分期、货币计量"));
+    assert!(practice_service::get_next_question(&ctx, &session.id).unwrap().is_none());
+}

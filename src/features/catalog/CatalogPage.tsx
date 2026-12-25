@@ -18,10 +18,6 @@ function chaptersOfSubject(s: SubjectNode) {
   return s.materials.flatMap((m) => m.chapters.map((chapter) => ({ chapter, material: m })));
 }
 
-function hasChapters(p: PlatformNode): boolean {
-  return p.subjects.some((s) => s.materials.some((m) => m.chapters.length > 0));
-}
-
 function disciplineChapterCount(d: DisciplineNode): number {
   return d.platforms.reduce((n, p) => n + p.subjects.reduce((k, s) => k + chaptersOfSubject(s).length, 0), 0);
 }
@@ -43,10 +39,11 @@ function sameTarget(a: AddingTarget, b: AddingTarget): boolean {
 export default function CatalogPage() {
   const app = useApp();
   const { tree, reloadTree, toast, subjectId, setSubjectId, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter, catalogUi, saveCatalogUi } = app;
+  // 目录默认全部折叠（只有一级学科可见）；展开/收起状态保存在 App 级，切到「改题 / 刷题 / 统计 / 设置」
+  // 再切回「题库」仍保持用户离开时的折叠状态，不会被重新全部展开。
   const [expandedDisciplines, setExpandedDisciplines] = useState<Set<string>>(() => new Set(catalogUi.expandedDisciplines));
   const [expandedPlatforms, setExpandedPlatforms] = useState<Set<string>>(() => new Set(catalogUi.expandedPlatforms));
   const [collapsedSubjects, setCollapsedSubjects] = useState<Set<string>>(() => new Set(catalogUi.collapsedSubjects));
-  const [uiInitialized, setUiInitialized] = useState(catalogUi.initialized);
   const [editing, setEditing] = useState<EditState>(null);
   const [adding, setAdding] = useState<AddingTarget>(null);
   const [addingName, setAddingName] = useState('');
@@ -54,32 +51,9 @@ export default function CatalogPage() {
   const [newDisciplineName, setNewDisciplineName] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // 整个应用会话只在首次拿到目录树时自动展开有章节的学科/平台；之后用户手动折叠（哪怕全部收起）不会被重新展开
   useEffect(() => {
-    if (!tree || uiInitialized) return;
-    setUiInitialized(true);
-    setExpandedDisciplines(() => {
-      const next = new Set<string>();
-      for (const d of tree.disciplines) {
-        if (d.platforms.some(hasChapters)) next.add(d.id);
-      }
-      return next;
-    });
-    setExpandedPlatforms(() => {
-      const next = new Set<string>();
-      for (const d of tree.disciplines) {
-        for (const p of d.platforms) {
-          if (hasChapters(p)) next.add(p.id);
-        }
-      }
-      return next;
-    });
-  }, [tree, uiInitialized]);
-
-  // 把展开/收起状态保存在 App 级：切到「改题 / 刷题 / 统计 / 设置」再切回「题库」仍保持用户离开时的折叠状态
-  useEffect(() => {
-    saveCatalogUi({ initialized: uiInitialized, expandedDisciplines, expandedPlatforms, collapsedSubjects });
-  }, [uiInitialized, expandedDisciplines, expandedPlatforms, collapsedSubjects, saveCatalogUi]);
+    saveCatalogUi({ expandedDisciplines, expandedPlatforms, collapsedSubjects });
+  }, [expandedDisciplines, expandedPlatforms, collapsedSubjects, saveCatalogUi]);
 
   // 当前生效的目标科目：选了章节就是章节所属科目，否则是单独选中的科目（右侧「目标科目」下拉或点击目录科目行）
   const activeSubjectId = findChapter(chapterId)?.subject.id ?? subjectId;

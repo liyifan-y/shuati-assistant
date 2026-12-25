@@ -27,18 +27,43 @@ export function shortHash(hash: string | null | undefined, len = 10): string {
 export const KIND_LABELS: Record<QuestionKind, string> = {
   single_choice: '单选题',
   multiple_choice: '多选题',
+  true_false: '判断题',
   calculation: '计算分析题',
   comprehensive: '综合题',
+  short_answer: '简答题',
   unsupported: '非客观题',
 };
 
 export const KIND_BADGES: Record<QuestionKind, string> = {
   single_choice: 'badge-blue',
   multiple_choice: 'badge-blue',
+  true_false: 'badge-blue',
   calculation: 'badge-amber',
   comprehensive: 'badge-amber',
+  short_answer: 'badge-amber',
   unsupported: 'badge-gray',
 };
+
+/** 判断题的固定两个选项（不占用 A–D 选项，答案存 T=正确 / F=错误） */
+export const TRUE_FALSE_OPTIONS: readonly { key: 'T' | 'F'; text: string }[] = [
+  { key: 'T', text: '正确' },
+  { key: 'F', text: '错误' },
+];
+
+/** 单个答案 key 的展示文字：判断题 T/F → 正确/错误，其余保持原字母 */
+export function answerKeyLabel(kind: QuestionKind, key: string): string {
+  if (kind === 'true_false') {
+    const k = key.trim().toUpperCase();
+    if (k === 'T') return '正确';
+    if (k === 'F') return '错误';
+  }
+  return key;
+}
+
+/** 把一组答案 key 格式化成可读文字（如 判断题：T → 正确；选择题：A、B） */
+export function formatAnswerKeys(kind: QuestionKind, keys: readonly string[]): string {
+  return keys.map((k) => answerKeyLabel(kind, k)).join('、');
+}
 
 export const STATUS_LABELS: Record<ReviewStatus, string> = {
   pending: '待校对',

@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 把「斯尔《只做好题》」系列的题目册（带文本层 PDF）与答案册 PDF 解析成题库并写入本地 SQLite。
-支持：单项选择题、多项选择题、计算分析题、综合题（主观题保留参考答案/解析，在应用内自评）。
+支持：单项选择题、多项选择题、判断题（√/×/正确/错误 → T/F）、计算分析题、综合题、简答题
+（主观题保留参考答案/解析，在应用内自评；判断题固定「正确/错误」两个选项自动判分）。
 
 用法（示例）：
   # 1) 整本书重建某个资料（dry-run 先看统计，确认后加 --apply）
@@ -50,15 +51,18 @@ CN_NUM_CHARS = '零一二三四五六七八九十'
 SUBJECTIVE_KINDS = {
     '计算分析题': 'calculation',
     '综合题': 'comprehensive',
-    '简答题': 'comprehensive',
+    '简答题': 'short_answer',
     '案例分析题': 'comprehensive',
     '计算问答题': 'calculation',  # 税法等科目的计算问答按「计算分析」类主观题处理
 }
+OBJECTIVE_LETTER_KINDS = ('single_choice', 'multiple_choice')
 KIND_LABELS = {
     'single_choice': '单选',
     'multiple_choice': '多选',
+    'true_false': '判断',
     'calculation': '计算分析',
     'comprehensive': '综合',
+    'short_answer': '简答',
 }
 
 # 应用里「目标章节」选「整本科目」时自动创建的占位章节名（不含「第X章」）。
@@ -86,7 +90,7 @@ def int_to_cn(n: int) -> str:
 
 CH_RE = re.compile(r'^第([一二三四五六七八九十]+)章(?:\s+|$)(.*)$')
 RUN_HDR_RE = re.compile(r'^第[一二三四五六七八九十]+章\s*[|｜]')
-SECTION_RE = re.compile(r'^(?:[一二三四五六七八九十]+\s*[、.．]\s*)?\s*(单项选择题|多项选择题|计算分析题|综合题|简答题|案例分析题|计算问答题)\s*$')
+SECTION_RE = re.compile(r'^(?:[一二三四五六七八九十]+\s*[、.．]\s*)?\s*(单项选择题|多项选择题|判断题|计算分析题|综合题|简答题|案例分析题|计算问答题)\s*$')
 QNUM_RE = re.compile(r'^(\d{1,2})\.(\d{1,2})(?:\s+|$)(.*)$')
 OPT_LETTER_CLASS = 'A-Da-dＡ-Ｄ'
 OPT_RE = re.compile(r'^([' + OPT_LETTER_CLASS + r'])\s*[.．、]\s*(.*)$')
@@ -153,6 +157,8 @@ def sec_kind(s: str):
         return 'single_choice'
     if t == '多项选择题':
         return 'multiple_choice'
+    if t == '判断题':
+        return 'true_false'
     return SUBJECTIVE_KINDS.get(t, 'other')
 
 
@@ -374,6 +380,23 @@ def parse_questions(doc, ch):
 
 
 KEY_RE = re.compile(r'^[^\w\u4e00-\u9fff]*([' + OPT_LETTER_CLASS + r']{1,4})(?![A-Za-z])[\s\u3000]*')
+# 判断题答案标记：√ / × / 对 / 错 / 正确 / 错误 / 是 / 否（可带【答案】、括号等装饰）
+TF_KEY_RE = re.compile(r'^\s*(?:【\s*答案\s*】|答案\s*[:：])?\s*[【\[（(]?\s*(正确|错误|对|错|是|否|√|✓|✔|×|✗|✘|✕)\s*[】\]）)]?[\s\u3000:：、.．,，;；]*')
+TF_TRUE_TOKENS = {'正确', '对', '是', '√', '✓', '✔'}
+
+
+def parse_tf_answer(raw: str):
+    """把判断题答案开头的标记归一成 T（正确）/ F（错误），其余作为解析。识别不到返回 (None, raw)。"""
+    m = TF_KEY_RE.match(raw or '')
+    if not m:
+        return None, raw
+    tok = m.group(1)
+    return ('T' if tok in TF_TRUE_TOKENS else 'F'), raw[m.end():].strip()
+
+
+def kind_summary(counts: dict) -> str:
+    """按 单选 / 多选 / 判断 / 计算分析 / 综合 / 简答 输出非零题型统计。"""
+    return ' / '.join(f"{KIND_LABELS[k]} {counts.get(k, 0)}" for k in KIND_LABELS if counts.get(k, 0))
 
 
 def parse_details(doc, ch):
@@ -413,7 +436,7 @@ def parse_details(doc, ch):
         j = marks[k + 1] if k + 1 < len(marks) else n
         kind = sec_at[i] or ('comprehensive' if not has_sections else 'unknown')
         full_no = f"{ch['num']}.{no}"
-        if kind in ('single_choice', 'multiple_choice'):
+        if kind in OBJECTIVE_LETTER_KINDS or kind == 'true_false':
             parts = [after.strip()] if after.strip() else []
             for t in range(i + 1, j):
                 x = lines[t][1]
@@ -429,11 +452,15 @@ def parse_details(doc, ch):
                 raw = join_text(raw, p) if raw else p
             raw = norm(raw).replace('\u2003', ' ').replace('\u2005', ' ')
             raw = re.sub(r' {2,}', ' ', raw).strip()
-            km = KEY_RE.match(raw)
-            key, expl = None, raw
-            if km:
-                key = norm_keys(km.group(1))
-                expl = raw[km.end():].strip()
+            if kind == 'true_false':
+                # 判断题：解析开头通常是 √ / × / 对 / 错 / 正确 / 错误
+                key, expl = parse_tf_answer(raw)
+            else:
+                km = KEY_RE.match(raw)
+                key, expl = None, raw
+                if km:
+                    key = norm_keys(km.group(1))
+                    expl = raw[km.end():].strip()
             keys[full_no] = key
             details[full_no] = expl
         else:
@@ -474,7 +501,7 @@ def _validate_and_build(qs, keys, details, dpages, dpend, kinds, ch_num, answer_
             errs.append('题干为空')
         if not expl:
             errs.append('缺少解析/参考答案')
-        if kind in ('single_choice', 'multiple_choice'):
+        if kind in OBJECTIVE_LETTER_KINDS:
             key = keys.get(no)
             opts = q['options']
             if len(opts) != 4 or [o['key'] for o in opts] != list('ABCD'):
@@ -490,6 +517,15 @@ def _validate_and_build(qs, keys, details, dpages, dpend, kinds, ch_num, answer_
             elif any(c not in 'ABCD' for c in key):
                 errs.append(f'答案字母异常 {key}')
             correct_keys = sorted(key) if key else []
+        elif kind == 'true_false':
+            if q['options']:
+                errs.append('判断题不应出现选项')
+            key = keys.get(no)
+            if not key:
+                errs.append('缺少答案（未能从解析开头识别 √/×/正确/错误）')
+            elif key not in ('T', 'F'):
+                errs.append(f'判断题答案异常 {key}')
+            correct_keys = [key] if key in ('T', 'F') else []
         else:
             if q['options']:
                 errs.append('主观题出现选项')
@@ -577,16 +613,40 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.') + f"{datetime.now(timezone.utc).microsecond // 1000:03d}Z"
 
 
-def ensure_schema_v2(conn: sqlite3.Connection):
-    """如果应用尚未启动执行 v2 迁移，脚本按同一份 SQL 迁移文件补上（之后应用启动会识别为已应用）。"""
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    ver = conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]
-    if ver >= 2:
-        return
-    mig = Path(__file__).resolve().parent.parent / 'src-tauri' / 'migrations' / '0002_subjective_inbox.sql'
-    if not mig.exists():
-        raise SystemExit(f"缺少迁移文件：{mig}")
-    sql = mig.read_text(encoding='utf-8')
+# v4 迁移（新增判断题 / 简答题 + 章节计数覆盖索引）的内联副本：安装版只随包附带脚本、不带 migrations 目录时兜底。
+MIGRATION_V4_SQL = """
+CREATE TABLE questions_new (
+  id TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  display_no TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('single_choice', 'multiple_choice', 'true_false', 'calculation', 'comprehensive', 'short_answer', 'unsupported')),
+  stem TEXT NOT NULL,
+  correct_keys_json TEXT NOT NULL DEFAULT '[]',
+  explanation TEXT,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending', 'confirmed', 'flagged')),
+  warnings_json TEXT NOT NULL DEFAULT '[]',
+  confidence REAL,
+  sort_index INTEGER NOT NULL DEFAULT 0,
+  revision INTEGER NOT NULL DEFAULT 0,
+  origin TEXT NOT NULL DEFAULT 'ai',
+  origin_job_id TEXT,
+  deleted_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO questions_new(id, chapter_id, display_no, kind, stem, correct_keys_json, explanation, review_status, warnings_json, confidence, sort_index, revision, origin, origin_job_id, deleted_at, created_at, updated_at)
+SELECT id, chapter_id, display_no, kind, stem, correct_keys_json, explanation, review_status, warnings_json, confidence, sort_index, revision, origin, origin_job_id, deleted_at, created_at, updated_at
+FROM questions;
+DROP TABLE questions;
+ALTER TABLE questions_new RENAME TO questions;
+CREATE INDEX idx_questions_chapter ON questions(chapter_id, sort_index);
+CREATE INDEX idx_questions_status ON questions(review_status);
+CREATE INDEX idx_questions_chapter_review ON questions(chapter_id, review_status, deleted_at);
+"""
+
+
+def _apply_migration(conn: sqlite3.Connection, version: int, sql: str):
+    """在事务中执行一个迁移文件（临时关闭外键 + 迁移后 foreign_key_check），与 db.rs 的迁移执行器一致。"""
     lines = [ln for ln in sql.splitlines() if not ln.lstrip().startswith('--')]
     stmts = [s.strip() for s in '\n'.join(lines).split(';') if s.strip()]
     conn.commit()
@@ -597,15 +657,38 @@ def ensure_schema_v2(conn: sqlite3.Connection):
             conn.execute(st)
         bad = conn.execute('PRAGMA foreign_key_check').fetchone()
         if bad:
-            raise RuntimeError(f"v2 迁移外键校验失败：{tuple(bad)}")
-        conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)", (now_utc(),))
+            raise RuntimeError(f"v{version} 迁移外键校验失败：{tuple(bad)}")
+        conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)", (version, now_utc()))
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.execute('PRAGMA foreign_keys = ON')
-    print(f"已升级数据库 schema 到 v2：{mig.name}")
+
+
+def ensure_schema_v2(conn: sqlite3.Connection):
+    """如果应用尚未启动执行迁移，脚本按同一份 SQL 补上 v2 → v4（之后应用启动会识别为已应用）。"""
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    ver = conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]
+    mig_dir = Path(__file__).resolve().parent.parent / 'src-tauri' / 'migrations'
+    if ver < 2:
+        mig = mig_dir / '0002_subjective_inbox.sql'
+        if not mig.exists():
+            raise SystemExit(f"缺少迁移文件：{mig}")
+        _apply_migration(conn, 2, mig.read_text(encoding='utf-8'))
+        print(f"已升级数据库 schema 到 v2：{mig.name}")
+        ver = 2
+    for target, fname in ((3, '0003_discipline_hierarchy.sql'), (4, '0004_question_kinds.sql')):
+        if ver >= target:
+            continue
+        mig = mig_dir / fname
+        sql = mig.read_text(encoding='utf-8') if mig.exists() else (MIGRATION_V4_SQL if target == 4 else '')
+        if not sql:
+            raise SystemExit(f"缺少迁移文件：{mig}（请先启动新版软件让数据库自动升级）")
+        _apply_migration(conn, target, sql)
+        print(f"已升级数据库 schema 到 v{target}：{mig.name if mig.exists() else f'内置 MIGRATION_V{target}_SQL'}")
+        ver = target
 
 
 def default_db_path() -> Path:
@@ -1120,6 +1203,8 @@ def main():
                 conn.execute('BEGIN IMMEDIATE')
                 res = process_inbox_upload(conn, data_root, uid)
                 conn.commit()
+                # 入库成功后清理收件箱里这份上传的临时副本（题目/答案 PDF 已复制到 sources/，这里只是重复副本）
+                shutil.rmtree(data_root / 'inbox' / uid, ignore_errors=True)
                 ok += 1
                 print("已入库：" + json.dumps(res, ensure_ascii=False))
             except Exception as e:
@@ -1147,13 +1232,12 @@ def main():
     book = extract_book(q_pdf, a_pdf)
     counts = {k: sum(1 for c in book for q in c['questions'] if q['kind'] == k) for k in KIND_LABELS}
     total = sum(counts.values())
-    print(f"解析完成：{len(book)} 章，{total} 题（单选 {counts['single_choice']} / 多选 {counts['multiple_choice']} / "
-          f"计算分析 {counts['calculation']} / 综合 {counts['comprehensive']}），耗时 {time.time() - t0:.1f}s")
+    print(f"解析完成：{len(book)} 章，{total} 题（{kind_summary(counts)}），耗时 {time.time() - t0:.1f}s")
     print(f"数据库：{db_path}（存在={db_path.exists()}）")
     for ch in book:
         cc = {k: sum(1 for q in ch['questions'] if q['kind'] == k) for k in KIND_LABELS}
         print(f"  {ch['title']}  PDF p.{ch['page_start']}-{ch['page_end']}  答案 p.{ch['answer_page_start']}-{ch['answer_page_end']}  "
-              f"{len(ch['questions'])} 题（单选 {cc['single_choice']} / 多选 {cc['multiple_choice']} / 计算分析 {cc['calculation']} / 综合 {cc['comprehensive']}）")
+              f"{len(ch['questions'])} 题（{kind_summary(cc)}）")
     if not args.apply:
         print("dry-run：未写入数据库。确认无误后加 --apply 执行写入。")
         return
