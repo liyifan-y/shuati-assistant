@@ -31,6 +31,7 @@ pub struct StoredSettings {
     pub max_retries: i64,
     pub default_mode: PracticeMode,
     pub default_practice_count: i64,
+    pub ui_theme: String,
     pub ocr_confidence_threshold: f64,
     pub ocr_max_concurrent: i64,
     pub ocr_dpi: i64,
@@ -55,6 +56,7 @@ impl Default for StoredSettings {
             max_retries: 2,
             default_mode: PracticeMode::Practice,
             default_practice_count: 20,
+            ui_theme: DEFAULT_UI_THEME.into(),
             ocr_confidence_threshold: 0.8,
             ocr_max_concurrent: 1,
             ocr_dpi: 150,
@@ -130,6 +132,7 @@ fn build_app_settings(ctx: &AppCtx) -> AppResult<AppSettings> {
         max_retries: stored.max_retries,
         default_mode: stored.default_mode,
         default_practice_count: stored.default_practice_count,
+        ui_theme: stored.ui_theme.clone(),
         ocr_confidence_threshold: stored.ocr_confidence_threshold,
         ocr_max_concurrent: stored.ocr_max_concurrent,
         ocr_dpi: stored.ocr_dpi,
@@ -172,6 +175,9 @@ fn validate_patch(s: &StoredSettings) -> AppResult<()> {
     }
     if !(1..=500).contains(&s.default_practice_count) {
         return Err(AppError::validation("默认随机题数必须在 1~500 之间"));
+    }
+    if !is_valid_ui_theme(&s.ui_theme) {
+        return Err(AppError::validation("未知的配色方案"));
     }
     if s.price_per_million_prompt_yuan < 0.0 || s.price_per_million_completion_yuan < 0.0 {
         return Err(AppError::validation("估算单价不能为负数"));
@@ -219,6 +225,9 @@ pub fn update_settings(ctx: &AppCtx, patch: SettingsPatch) -> AppResult<AppSetti
         }
         if let Some(v) = patch.default_practice_count {
             s.default_practice_count = v;
+        }
+        if let Some(v) = &patch.ui_theme {
+            s.ui_theme = v.trim().to_string();
         }
         if let Some(v) = patch.ocr_confidence_threshold {
             s.ocr_confidence_threshold = v;

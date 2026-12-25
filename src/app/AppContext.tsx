@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   CatalogueTree,
   ChapterNode,
@@ -9,6 +9,7 @@ import type {
   SubjectNode,
 } from '../shared/contracts/domain';
 import { call, errorMessage } from '../shared/api';
+import { applyTheme, cacheTheme, normalizeThemeId, readCachedTheme, type ThemeId } from './themes';
 
 export type ViewKey = 'catalog' | 'editor' | 'practice' | 'stats' | 'settings';
 
@@ -69,6 +70,10 @@ export interface AppContextValue {
   /** 题库目录的展开/收起状态（切模块保持） */
   catalogUi: CatalogTreeUi;
   saveCatalogUi: (ui: CatalogTreeUi) => void;
+  /** 当前配色方案（参考 VS Code 的 6 套，默认 VS Code Light+） */
+  theme: ThemeId;
+  /** 切换配色：立即生效 + 本地缓存 + 写入数据库设置（保存失败会提示，但本次会话仍保持所选配色） */
+  setTheme: (id: ThemeId) => void;
   toasts: Toast[];
   toast: (message: string, kind?: Toast['kind']) => void;
   dismissToast: (id: number) => void;
@@ -157,6 +162,8 @@ export function useAppState(): AppContextValue {
   const [tree, setTree] = useState<CatalogueTree | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [catalogUi, setCatalogUi] = useState<CatalogTreeUi>(() => emptyCatalogTreeUi());
+  const [theme, setThemeState] = useState<ThemeId>(() => readCachedTheme());
+  const themeTouchedRef = useRef(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const saveCatalogUi = useCallback((ui: CatalogTreeUi) => {
@@ -170,6 +177,45 @@ export function useAppState(): AppContextValue {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, kind === 'error' ? 6000 : 3000);
   }, []);
+
+  // 主题变化时立刻写到 <html data-theme> 并缓存（首帧就用缓存值，避免闪白）
+  useEffect(() => {
+    applyTheme(theme);
+    cacheTheme(theme);
+  }, [theme]);
+
+  // 启动时从数据库设置同步一次主题（以数据库为准，覆盖本地缓存；失败时静默沿用缓存）
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const s = await call('get_settings');
+        if (cancelled || themeTouchedRef.current) return;
+        const saved = normalizeThemeId(s?.uiTheme);
+        setThemeState((prev) => (prev === saved ? prev : saved));
+      } catch {
+        /* 设置读取失败不打扰用户，继续用本地缓存的主题 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // 只在挂载时同步一次；后续切换由 setTheme 负责持久化
+  }, []);
+
+  const setTheme = useCallback(
+    (id: ThemeId) => {
+      themeTouchedRef.current = true;
+      const next = normalizeThemeId(id);
+      setThemeState(next);
+      applyTheme(next);
+      cacheTheme(next);
+      void call('update_settings', { patch: { uiTheme: next } }).catch((e) => {
+        toast(`配色已切换，但保存失败：${errorMessage(e)}`, 'error');
+      });
+    },
+    [toast],
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -221,6 +267,8 @@ export function useAppState(): AppContextValue {
       reloadTree,
       catalogUi,
       saveCatalogUi,
+      theme,
+      setTheme,
       toasts,
       toast,
       dismissToast,
@@ -228,7 +276,7 @@ export function useAppState(): AppContextValue {
       findMaterial,
       findSource,
     }),
-    [view, subjectId, chapterId, materialId, tree, treeError, reloadTree, catalogUi, saveCatalogUi, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
+    [view, subjectId, chapterId, materialId, tree, treeError, reloadTree, catalogUi, saveCatalogUi, theme, setTheme, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
   );
 }
 

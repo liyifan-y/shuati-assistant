@@ -131,6 +131,8 @@ export function makeAppValue(tree: CatalogueTree | null = sampleTree(), override
     reloadTree: vi.fn(async () => undefined),
     catalogUi: expandedCatalogUi(tree),
     saveCatalogUi: vi.fn(),
+    theme: 'vscode_light',
+    setTheme: vi.fn(),
     toasts: [],
     toast: vi.fn(),
     dismissToast: vi.fn(),

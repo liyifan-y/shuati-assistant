@@ -26,6 +26,8 @@ pub struct AppSettings {
     pub max_retries: i64,
     pub default_mode: PracticeMode,
     pub default_practice_count: i64,
+    /// 界面配色方案（参考 VS Code 的 6 套主题；见 ui_theme 常量）
+    pub ui_theme: String,
     pub ocr_confidence_threshold: f64,
     pub ocr_max_concurrent: i64,
     pub ocr_dpi: i64,
@@ -52,6 +54,7 @@ pub struct SettingsPatch {
     pub max_retries: Option<i64>,
     pub default_mode: Option<PracticeMode>,
     pub default_practice_count: Option<i64>,
+    pub ui_theme: Option<String>,
     pub ocr_confidence_threshold: Option<f64>,
     pub ocr_max_concurrent: Option<i64>,
     pub ocr_dpi: Option<i64>,
@@ -137,6 +140,14 @@ pub struct ProviderTestResult {
     pub ok: bool,
     pub message: String,
     pub latency_ms: i64,
+}
+
+/// 内置配色方案（与前端 src/app/themes.ts 保持一致）
+pub const DEFAULT_UI_THEME: &str = "vscode_light";
+pub const UI_THEME_IDS: [&str; 6] = ["vscode_light", "solarized_light", "vscode_dark", "one_dark_pro", "monokai", "tokyo_night"];
+
+pub fn is_valid_ui_theme(id: &str) -> bool {
+    UI_THEME_IDS.contains(&id)
 }
 
 pub const PROVIDER_VOLCENGINE: &str = "volcengine";

@@ -594,6 +594,8 @@ export interface AppSettings {
   maxRetries: number;
   defaultMode: PracticeMode;
   defaultPracticeCount: number;
+  /** 配色方案 id（vscode_light / solarized_light / vscode_dark / one_dark_pro / monokai / tokyo_night） */
+  uiTheme: string;
   ocrConfidenceThreshold: number;
   ocrMaxConcurrent: number;
   ocrDpi: number;
@@ -619,6 +621,7 @@ export interface SettingsPatch {
   maxRetries?: number;
   defaultMode?: PracticeMode;
   defaultPracticeCount?: number;
+  uiTheme?: string;
   ocrConfidenceThreshold?: number;
   ocrMaxConcurrent?: number;
   ocrDpi?: number;

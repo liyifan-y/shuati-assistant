@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
+import { THEME_STORAGE_KEY } from '../src/app/themes';
 import { sampleTree } from './helpers';
 
 vi.mock('../src/shared/api', async (importOriginal) => {
@@ -202,5 +203,64 @@ describe('App 应用壳', () => {
     await waitFor(() => expect(screen.getByText('注册会计师')).toBeInTheDocument());
     expect(screen.queryByText('斯尔')).toBeNull();
     expect(screen.getByRole('button', { name: '展开学科 注册会计师' })).toBeInTheDocument();
+  });
+
+  it('启动时从设置读取上次配色；在设置页切换配色会立即写到 <html data-theme>、缓存并保存', async () => {
+    callMock.mockReset();
+    const settings = {
+      defaultProvider: 'volcengine',
+      providers: [],
+      temperature: 0.1,
+      timeoutSecs: 120,
+      thinking: 'disabled',
+      overlapPages: 1,
+      maxRetries: 2,
+      defaultMode: 'practice',
+      defaultPracticeCount: 20,
+      uiTheme: 'tokyo_night',
+      ocrConfidenceThreshold: 0.8,
+      ocrMaxConcurrent: 1,
+      ocrDpi: 150,
+      backupDir: null,
+      autoBackupOnStart: true,
+      dataRoot: 'D:/data/cpa-study',
+      pricePerMillionPromptYuan: 0.8,
+      pricePerMillionCompletionYuan: 2.0,
+      visionEnabled: true,
+      ocrWorkerPath: null,
+      appVersion: '0.3.7',
+    };
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'get_catalogue_tree') return sampleTree() as never;
+      if (name === 'list_sessions') return [] as never;
+      if (name === 'get_stats') return stats as never;
+      if (name === 'get_settings' || name === 'update_settings') return settings as never;
+      if (name === 'get_app_info')
+        return {
+          dataRoot: 'D:/data/cpa-study',
+          dbPath: 'D:/data/cpa-study/cpa-study.db',
+          sourcesDir: 'D:/data/cpa-study/sources',
+          backupDir: 'D:/data/cpa-study/backups',
+          appVersion: '0.3.7',
+          platform: 'windows-x86_64',
+          ocrWorkerAvailable: true,
+        } as never;
+      if (name === 'list_backups') return [] as never;
+      return null as never;
+    });
+    render(<App />);
+    // 启动时以数据库设置里的主题为准（Tokyo Night），并同步到本地缓存
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('tokyo_night'));
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('tokyo_night');
+
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    const navBtn = (label: string) => within(nav).getAllByRole('button').find((b) => b.querySelector('.nav-label')?.textContent === label)!;
+    await userEvent.click(navBtn('设置'));
+    const monokaiCard = await screen.findByRole('button', { name: '配色方案 Monokai' });
+    await userEvent.click(monokaiCard);
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('monokai'));
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('monokai');
+    expect(callMock).toHaveBeenCalledWith('update_settings', { patch: { uiTheme: 'monokai' } });
+    expect(screen.getByRole('button', { name: '配色方案 Monokai' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

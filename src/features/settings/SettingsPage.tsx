@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import logoDark from '../../assets/logo-dark.png';
 import logoLight from '../../assets/logo-light.png';
 import { useApp } from '../../app/AppContext';
+import { DEFAULT_THEME_ID, THEMES, getTheme, type ThemeDef } from '../../app/themes';
 import Modal from '../../components/Modal';
 import { call, errorMessage } from '../../shared/api';
 import type { AppInfo, AppSettings, BackupInfo, PracticeMode, RestorePreview } from '../../shared/contracts/domain';
@@ -20,7 +22,7 @@ function draftFrom(s: AppSettings): PracticeDraft {
 }
 
 export default function SettingsPage() {
-  const { toast, reloadTree } = useApp();
+  const { toast, reloadTree, theme, setTheme } = useApp();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -45,6 +47,12 @@ export default function SettingsPage() {
   }, [reload]);
 
   const patchDraft = (p: Partial<PracticeDraft>) => setDraft((prev) => (prev ? { ...prev, ...p } : prev));
+
+  const pickTheme = (t: ThemeDef) => {
+    if (theme === t.id) return;
+    setTheme(t.id);
+    toast(`已切换配色：${t.name}`, 'success');
+  };
 
   const saveGeneral = async () => {
     if (!draft) return;
@@ -185,7 +193,71 @@ export default function SettingsPage() {
       <div className="page-head">
         <div>
           <div className="page-title">设置</div>
-          <div className="page-sub">刷题默认、本地数据目录与备份恢复。全部保存在本机，离线可用。</div>
+          <div className="page-sub">外观配色、刷题默认、本地数据目录与备份恢复。全部保存在本机，离线可用。</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span>外观 · 配色方案</span>
+          <span className="small muted">参考 VS Code 的 6 套配色：2 套浅色 + 4 套深色；点击卡片立即生效并自动保存</span>
+        </div>
+        <div className="theme-grid" role="group" aria-label="配色方案">
+          {THEMES.map((t) => {
+            const active = theme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`theme-card ${active ? 'is-active' : ''}`}
+                onClick={() => pickTheme(t)}
+                aria-pressed={active}
+                aria-label={`配色方案 ${t.name}`}
+                data-theme-id={t.id}
+                title={t.desc}
+              >
+                <span className="theme-preview" style={{ background: t.preview.bg }} aria-hidden="true">
+                  <span className="theme-preview-side" style={{ background: t.preview.sidebar }}>
+                    <span className="tp-dot" style={{ background: t.preview.primary }} />
+                    <span className="tp-dot" style={{ background: t.preview.text, opacity: 0.5 }} />
+                    <span className="tp-dot" style={{ background: t.preview.text, opacity: 0.5 }} />
+                    <span className="tp-dot" style={{ background: t.preview.text, opacity: 0.5 }} />
+                  </span>
+                  <span className="theme-preview-main">
+                    <span className="tp-level" style={{ background: t.preview.lv1, width: '72%' }} />
+                    <span className="tp-level" style={{ background: t.preview.lv2, width: '58%' }} />
+                    <span className="tp-level" style={{ background: t.preview.lv3, width: '46%' }} />
+                    <span className="tp-card" style={{ background: t.preview.surface, borderColor: t.preview.border }}>
+                      <span className="tp-text" style={{ background: t.preview.text, opacity: 0.8, width: '82%' }} />
+                      <span className="tp-text" style={{ background: t.preview.text, opacity: 0.45, width: '62%' }} />
+                      <span className="tp-btn" style={{ background: t.preview.primary }} />
+                    </span>
+                  </span>
+                </span>
+                <span className="theme-meta">
+                  <span className="theme-name-row">
+                    <span className="theme-name">{t.name}</span>
+                    <span className={`badge ${t.dark ? 'badge-gray' : 'badge-blue'}`}>{t.dark ? '深色' : '浅色'}</span>
+                    {active && <span className="badge badge-green">当前</span>}
+                  </span>
+                  <span className="theme-desc small muted">{t.desc}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="row row-wrap mt-12">
+          <span className="small muted">
+            当前配色：{getTheme(theme).name}（{getTheme(theme).dark ? '深色' : '浅色'}）
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => pickTheme(getTheme(DEFAULT_THEME_ID))}
+            disabled={theme === DEFAULT_THEME_ID}
+          >
+            恢复默认（VS Code Light+）
+          </button>
         </div>
       </div>
 
@@ -302,7 +374,8 @@ export default function SettingsPage() {
 
       <div className="card">
         <div className="card-title">关于</div>
-        <img className="about-logo" src={logoLight} alt="" aria-hidden="true" />
+        {/* 浅色主题用深色字 logo，深色主题用白色字 logo */}
+        <img className="about-logo" src={getTheme(theme).dark ? logoDark : logoLight} alt="" aria-hidden="true" />
         <div className="small muted">
           <div>综合刷题助手 v{info.appVersion} · {info.platform}</div>
           <div className="mt-8">纯本地单机：无账号、无云同步、无遥测、无自动更新；全部功能离线可用。</div>
