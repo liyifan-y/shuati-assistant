@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
 import type { GradeResult, QuestionDto, SessionDto, SheetItemDto } from '../src/shared/contracts/domain';
@@ -78,8 +78,9 @@ interface ServerState {
   wrong: { status: 'none' | 'active' | 'mastered' | 'removed'; count: number };
 }
 
-function setupServer(): ServerState {
+function setupServer(opts: { sessions?: SessionDto[] } = {}): ServerState {
   const state: ServerState = { index: 0, attempts: {}, wrong: { status: 'none', count: 0 } };
+  let lastFilter: SessionDto['filter'] = {};
   const session = (over: Partial<SessionDto> = {}): SessionDto => {
     const attempts = Object.values(state.attempts);
     const done = attempts.length >= pool.length;
@@ -119,10 +120,11 @@ function setupServer(): ServerState {
       case 'get_settings':
         return { defaultMode: 'practice', defaultPracticeCount: 20 } as never;
       case 'list_sessions':
-        return [] as never;
+        return (opts.sessions ?? []) as never;
       case 'start_practice':
         state.index = 0;
-        return session() as never;
+        lastFilter = args?.filter ?? {};
+        return session({ filter: lastFilter }) as never;
       case 'get_next_question':
         return (pool[state.index] ?? null) as never;
       case 'get_session_sheet':
@@ -164,7 +166,7 @@ function setupServer(): ServerState {
         return res as never;
       }
       case 'resume_practice':
-        return session() as never;
+        return session({ filter: lastFilter }) as never;
       case 'get_question_meta': {
         const qid = args.questionId as string;
         const att = state.attempts[qid];
@@ -197,6 +199,9 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
 
     // 第 1 题（单选）+ 答题卡 3 个题号
     expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
+    // 练习中页头显示本次会话所属目录与章节
+    expect(screen.getByText(/注册会计师 \/ 斯尔 \/ 会计 \//)).toBeInTheDocument();
+    expect(screen.getByText('第一章 会计概述', { selector: '.session-scope-inline strong' })).toBeInTheDocument();
     expect(screen.getByText('答题卡')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，未作答，当前题/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /答题卡第 2 题，题 1\.4，多选题，未作答/ })).toBeDisabled();
@@ -330,5 +335,41 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
     expect(optB).toHaveAttribute('aria-pressed', 'true');
     expect(optA).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText(/已选：B/)).toBeInTheDocument();
+  });
+
+  it('练习记录显示所属目录与章节（学科 / 平台 / 科目 + 章节），无法定位时给出说明', async () => {
+    const makeSession = (id: string, filter: SessionDto['filter'], over: Partial<SessionDto> = {}): SessionDto => ({
+      id,
+      mode: 'practice',
+      filter,
+      status: 'abandoned',
+      currentIndex: 0,
+      totalQuestions: 10,
+      answeredCount: 0,
+      correctCount: 0,
+      createdAt: '2026-12-25T09:27:36.248Z',
+      updatedAt: '2026-12-25T09:27:36.248Z',
+      finishedAt: '2026-12-25T09:28:00.000Z',
+      ...over,
+    });
+    setupServer({
+      sessions: [
+        makeSession('sa', { chapterId: 'ch1', includePending: false }, { status: 'active', finishedAt: null }),
+        makeSession('sb', { chapterId: 'ch-gone', includePending: false }),
+        makeSession('sc', { includePending: false }, { mode: 'random' }),
+      ],
+    });
+    renderWithApp(<PracticePage />, makeAppValue());
+    expect(await screen.findByText('开始练习')).toBeInTheDocument();
+    const table = await screen.findByRole('table');
+    const withinTable = within(table);
+    expect(withinTable.getByText('目录 / 章节')).toBeInTheDocument();
+    // 有具体章节的会话：显示章节标题 + 学科 / 平台 / 科目 三级目录
+    expect(withinTable.getByText('第一章 会计概述')).toBeInTheDocument();
+    expect(withinTable.getByText('注册会计师 / 斯尔 / 会计')).toBeInTheDocument();
+    // 章节已被删除：给出说明而不是空白
+    expect(withinTable.getByText('（原章节已删除）')).toBeInTheDocument();
+    // 未限定章节（如随机/错题全库）：显示「全部章节」
+    expect(withinTable.getByText('全部章节')).toBeInTheDocument();
   });
 });

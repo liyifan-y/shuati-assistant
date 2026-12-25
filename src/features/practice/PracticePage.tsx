@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useApp } from '../../app/AppContext';
+import { findChapterInTree, useApp } from '../../app/AppContext';
 import Modal from '../../components/Modal';
 import PdfViewer from '../../components/pdf/PdfViewer';
 import { call, errorMessage } from '../../shared/api';
 import {
   isChoiceKind,
   isSubjectiveKind,
+  type CatalogueTree,
   type GradeResult,
   type PracticeFilter,
   type PracticeMode,
@@ -21,6 +22,37 @@ import { KIND_BADGES, KIND_LABELS, MODE_LABELS, TAG_LABELS, WRONG_STATUS_LABELS,
 
 const SESSION_BADGE: Record<string, string> = { active: 'badge-blue', completed: 'badge-green', abandoned: 'badge-gray' };
 const SESSION_LABEL: Record<string, string> = { active: '进行中', completed: '已完成', abandoned: '已放弃' };
+
+/**
+ * 把一次练习会话还原成「目录 / 章节」：会话只保存了筛选条件（chapterId 等），
+ * 展示时按当前目录树解析成 学科 / 平台 / 科目 + 章节标题；章节已被删除或未限定章节时给出说明。
+ */
+function sessionScope(s: SessionDto, tree: CatalogueTree | null): { chapter: string; path: string } {
+  const f = s.filter ?? {};
+  if (f.chapterId) {
+    const loc = findChapterInTree(tree, f.chapterId);
+    if (loc) {
+      return {
+        chapter: loc.chapter.title,
+        path: `${loc.discipline.name} / ${loc.platform.name} / ${loc.subject.name}`,
+      };
+    }
+    return { chapter: '（原章节已删除）', path: '' };
+  }
+  if (tree && (f.platformId || f.subjectId || f.materialId)) {
+    for (const d of tree.disciplines) {
+      for (const p of d.platforms) {
+        if (f.platformId && p.id !== f.platformId) continue;
+        for (const sub of p.subjects) {
+          if (f.subjectId && sub.id !== f.subjectId) continue;
+          if (f.materialId && !sub.materials.some((m) => m.id === f.materialId)) continue;
+          return { chapter: '全部章节', path: `${d.name} / ${p.name} / ${sub.name}` };
+        }
+      }
+    }
+  }
+  return { chapter: '全部章节', path: '' };
+}
 
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target;
@@ -534,10 +566,11 @@ export default function PracticePage() {
             </div>
             {sessions.length === 0 && <div className="small muted">还没有练习记录。</div>}
             {sessions.length > 0 && (
-              <table className="table">
+              <table className="table session-table">
                 <thead>
                   <tr>
                     <th>开始时间</th>
+                    <th>目录 / 章节</th>
                     <th>模式</th>
                     <th>状态</th>
                     <th>进度</th>
@@ -546,48 +579,55 @@ export default function PracticePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sessions.map((s) => (
-                    <tr key={s.id}>
-                      <td className="small">{formatDateTime(s.createdAt)}</td>
-                      <td>{MODE_LABELS[s.mode] ?? s.mode}</td>
-                      <td>
-                        <span className={`badge ${SESSION_BADGE[s.status]}`}>{SESSION_LABEL[s.status]}</span>
-                      </td>
-                      <td>
-                        {s.answeredCount}/{s.totalQuestions}
-                      </td>
-                      <td>{s.answeredCount > 0 ? formatPercent(s.correctCount / s.answeredCount) : '—'}</td>
-                      <td>
-                        {s.status === 'active' && (
-                          <button type="button" className="btn btn-sm btn-primary" onClick={() => void resume(s.id)}>
-                            继续
-                          </button>
-                        )}
-                        {s.status === 'active' && (
-                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => void abandon(s.id)}>
-                            放弃
-                          </button>
-                        )}
-                        {s.status !== 'active' && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() => {
-                              setSession(s);
-                              setCurrent(null);
-                              setResult(null);
-                              setReview(null);
-                              setSheet([]);
-                              setExhausted(true);
-                              void showAttempts(s.id);
-                            }}
-                          >
-                            查看作答
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {sessions.map((s) => {
+                    const scope = sessionScope(s, tree);
+                    return (
+                      <tr key={s.id}>
+                        <td className="small">{formatDateTime(s.createdAt)}</td>
+                        <td className="session-scope">
+                          <div className="session-scope-title">{scope.chapter}</div>
+                          {scope.path && <div className="small muted">{scope.path}</div>}
+                        </td>
+                        <td>{MODE_LABELS[s.mode] ?? s.mode}</td>
+                        <td>
+                          <span className={`badge ${SESSION_BADGE[s.status]}`}>{SESSION_LABEL[s.status]}</span>
+                        </td>
+                        <td>
+                          {s.answeredCount}/{s.totalQuestions}
+                        </td>
+                        <td>{s.answeredCount > 0 ? formatPercent(s.correctCount / s.answeredCount) : '—'}</td>
+                        <td>
+                          {s.status === 'active' && (
+                            <button type="button" className="btn btn-sm btn-primary" onClick={() => void resume(s.id)}>
+                              继续
+                            </button>
+                          )}
+                          {s.status === 'active' && (
+                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void abandon(s.id)}>
+                              放弃
+                            </button>
+                          )}
+                          {s.status !== 'active' && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => {
+                                setSession(s);
+                                setCurrent(null);
+                                setResult(null);
+                                setReview(null);
+                                setSheet([]);
+                                setExhausted(true);
+                                void showAttempts(s.id);
+                              }}
+                            >
+                              查看作答
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -598,6 +638,7 @@ export default function PracticePage() {
   }
 
   const finished = !viewQuestion && (exhausted || session.status === 'completed' || session.status === 'abandoned');
+  const sessionLocation = sessionScope(session, tree);
   const currentSheetIndex = current ? sheet.findIndex((s) => s.questionId === current.id) : -1;
   const answeredCount = sheet.filter((s) => s.answered).length;
   const sheetCorrect = sheet.filter((s) => s.isCorrect).length;
@@ -611,7 +652,11 @@ export default function PracticePage() {
             <span className="badge badge-blue">{MODE_LABELS[session.mode] ?? session.mode}</span>
           </div>
           <div className="page-sub">
-            已答 {session.answeredCount}/{session.totalQuestions} · 正确 {session.correctCount}
+            <span className="session-scope-inline">
+              {sessionLocation.path ? `${sessionLocation.path} / ` : ''}
+              <strong>{sessionLocation.chapter}</strong>
+            </span>
+            {' · '}已答 {session.answeredCount}/{session.totalQuestions} · 正确 {session.correctCount}
             {session.answeredCount > 0 ? ` · 正确率 ${formatPercent(session.correctCount / session.answeredCount)}` : ''}
             {session.status !== 'active' ? ' · 本次练习已结束' : ''}
           </div>

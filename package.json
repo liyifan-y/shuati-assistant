@@ -1,7 +1,7 @@
 {
   "name": "cpa-study",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "综合刷题助手桌面软件（多考试通用、纯本地离线可用）",
   "type": "module",
   "scripts": {

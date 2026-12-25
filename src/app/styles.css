@@ -1007,6 +1007,27 @@ h4 {
   align-items: start;
 }
 
+/* 练习记录：目录 / 章节列（章节标题 + 学科 / 平台 / 科目 小字） */
+.session-scope {
+  min-width: 150px;
+  max-width: 230px;
+}
+
+.session-scope-title {
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.session-scope .small {
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.session-scope-inline strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .question-card {
   background: var(--surface);
   border: 1px solid var(--border);
