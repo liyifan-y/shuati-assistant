@@ -5,30 +5,106 @@ use crate::error::{AppError, AppResult};
 use super::{map_unique_violation, now};
 
 // ---------------------------------------------------------------------------
-// 平台
+// 学科
 // ---------------------------------------------------------------------------
 
-pub fn list_platforms(conn: &Connection) -> AppResult<Vec<PlatformDto>> {
-    let mut stmt = conn.prepare("SELECT id, name, sort_index FROM platforms ORDER BY sort_index, created_at")?;
+pub fn list_disciplines(conn: &Connection) -> AppResult<Vec<DisciplineDto>> {
+    let mut stmt = conn.prepare("SELECT id, name, sort_index FROM disciplines ORDER BY sort_index, created_at")?;
     let rows = stmt
-        .query_map([], |r| Ok(PlatformDto { id: r.get(0)?, name: r.get(1)?, sort_index: r.get(2)? }))?
+        .query_map([], |r| Ok(DisciplineDto { id: r.get(0)?, name: r.get(1)?, sort_index: r.get(2)? }))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-pub fn create_platform(conn: &Connection, name: &str) -> AppResult<PlatformDto> {
+fn ensure_discipline_exists(conn: &Connection, id: &str) -> AppResult<()> {
+    let exists: Option<i64> = conn.query_row("SELECT 1 FROM disciplines WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+    if exists.is_none() {
+        return Err(AppError::validation("所选学科不存在"));
+    }
+    Ok(())
+}
+
+pub fn create_discipline(conn: &Connection, name: &str) -> AppResult<DisciplineDto> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation("学科名称不能为空"));
+    }
+    let sort: i64 = conn.query_row("SELECT COALESCE(MAX(sort_index), -1) + 1 FROM disciplines", [], |r| r.get(0))?;
+    let id = new_id();
+    conn.execute(
+        "INSERT INTO disciplines(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![id, name, sort, now()],
+    )
+    .map_err(|e| map_unique_violation(e, "学科名称已存在"))?;
+    Ok(DisciplineDto { id, name: name.to_string(), sort_index: sort })
+}
+
+pub fn rename_discipline(conn: &Connection, id: &str, name: &str) -> AppResult<DisciplineDto> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation("学科名称不能为空"));
+    }
+    let n = conn
+        .execute("UPDATE disciplines SET name = ?1, updated_at = ?2 WHERE id = ?3", params![name, now(), id])
+        .map_err(|e| map_unique_violation(e, "学科名称已存在"))?;
+    if n == 0 {
+        return Err(AppError::not_found("学科"));
+    }
+    let sort: i64 = conn.query_row("SELECT sort_index FROM disciplines WHERE id = ?1", params![id], |r| r.get(0))?;
+    Ok(DisciplineDto { id: id.to_string(), name: name.to_string(), sort_index: sort })
+}
+
+pub fn delete_discipline(conn: &Connection, id: &str) -> AppResult<()> {
+    let used: i64 = conn.query_row("SELECT COUNT(*) FROM platforms WHERE discipline_id = ?1", params![id], |r| r.get(0))?;
+    if used > 0 {
+        return Err(AppError::conflict("该学科下还有平台，请先删除该学科下的平台后再删除学科"));
+    }
+    let n = conn.execute("DELETE FROM disciplines WHERE id = ?1", params![id])?;
+    if n == 0 {
+        return Err(AppError::not_found("学科"));
+    }
+    Ok(())
+}
+
+pub fn reorder_disciplines(conn: &Connection, ids: &[String]) -> AppResult<()> {
+    for (i, id) in ids.iter().enumerate() {
+        conn.execute("UPDATE disciplines SET sort_index = ?1, updated_at = ?2 WHERE id = ?3", params![i as i64, now(), id])?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 平台（属于某个学科）
+// ---------------------------------------------------------------------------
+
+pub fn list_platforms(conn: &Connection) -> AppResult<Vec<PlatformDto>> {
+    let mut stmt = conn.prepare("SELECT id, discipline_id, name, sort_index FROM platforms ORDER BY sort_index, created_at")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(PlatformDto { id: r.get(0)?, discipline_id: r.get::<_, Option<String>>(1)?.unwrap_or_default(), name: r.get(2)?, sort_index: r.get(3)? })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn create_platform(conn: &Connection, discipline_id: &str, name: &str) -> AppResult<PlatformDto> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::validation("平台名称不能为空"));
     }
-    let sort: i64 = conn.query_row("SELECT COALESCE(MAX(sort_index), -1) + 1 FROM platforms", [], |r| r.get(0))?;
+    ensure_discipline_exists(conn, discipline_id)?;
+    let sort: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_index), -1) + 1 FROM platforms WHERE discipline_id = ?1",
+        params![discipline_id],
+        |r| r.get(0),
+    )?;
     let id = new_id();
     conn.execute(
-        "INSERT INTO platforms(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![id, name, sort, now()],
+        "INSERT INTO platforms(id, discipline_id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![id, discipline_id, name, sort, now()],
     )
-    .map_err(|e| map_unique_violation(e, "平台名称已存在"))?;
-    Ok(PlatformDto { id, name: name.to_string(), sort_index: sort })
+    .map_err(|e| map_unique_violation(e, "该学科下已存在同名平台"))?;
+    Ok(PlatformDto { id, discipline_id: discipline_id.to_string(), name: name.to_string(), sort_index: sort })
 }
 
 pub fn rename_platform(conn: &Connection, id: &str, name: &str) -> AppResult<PlatformDto> {
@@ -38,12 +114,16 @@ pub fn rename_platform(conn: &Connection, id: &str, name: &str) -> AppResult<Pla
     }
     let n = conn
         .execute("UPDATE platforms SET name = ?1, updated_at = ?2 WHERE id = ?3", params![name, now(), id])
-        .map_err(|e| map_unique_violation(e, "平台名称已存在"))?;
+        .map_err(|e| map_unique_violation(e, "该学科下已存在同名平台"))?;
     if n == 0 {
         return Err(AppError::not_found("平台"));
     }
-    let sort: i64 = conn.query_row("SELECT sort_index FROM platforms WHERE id = ?1", params![id], |r| r.get(0))?;
-    Ok(PlatformDto { id: id.to_string(), name: name.to_string(), sort_index: sort })
+    let (discipline_id, sort): (Option<String>, i64) = conn.query_row(
+        "SELECT discipline_id, sort_index FROM platforms WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(PlatformDto { id: id.to_string(), discipline_id: discipline_id.unwrap_or_default(), name: name.to_string(), sort_index: sort })
 }
 
 pub fn delete_platform(conn: &Connection, id: &str) -> AppResult<()> {
@@ -51,6 +131,7 @@ pub fn delete_platform(conn: &Connection, id: &str) -> AppResult<()> {
     if used > 0 {
         return Err(AppError::conflict("该平台下还有章节，请先删除该平台下的章节后再删除平台"));
     }
+    // 平台下没有章节（资料容器）时，其科目列表随平台一并删除（subjects.platform_id ON DELETE CASCADE）
     let n = conn.execute("DELETE FROM platforms WHERE id = ?1", params![id])?;
     if n == 0 {
         return Err(AppError::not_found("平台"));
@@ -67,30 +148,37 @@ pub fn reorder_platforms(conn: &Connection, ids: &[String]) -> AppResult<()> {
 }
 
 // ---------------------------------------------------------------------------
-// 科目
+// 科目（属于某个平台，每个平台拥有独立科目列表）
 // ---------------------------------------------------------------------------
 
 pub fn list_subjects(conn: &Connection) -> AppResult<Vec<SubjectDto>> {
-    let mut stmt = conn.prepare("SELECT id, name, sort_index FROM subjects ORDER BY sort_index, created_at")?;
+    let mut stmt = conn.prepare("SELECT id, platform_id, name, sort_index FROM subjects ORDER BY sort_index, created_at")?;
     let rows = stmt
-        .query_map([], |r| Ok(SubjectDto { id: r.get(0)?, name: r.get(1)?, sort_index: r.get(2)? }))?
+        .query_map([], |r| {
+            Ok(SubjectDto { id: r.get(0)?, platform_id: r.get::<_, Option<String>>(1)?.unwrap_or_default(), name: r.get(2)?, sort_index: r.get(3)? })
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-pub fn create_subject(conn: &Connection, name: &str) -> AppResult<SubjectDto> {
+pub fn create_subject(conn: &Connection, platform_id: &str, name: &str) -> AppResult<SubjectDto> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::validation("科目名称不能为空"));
     }
-    let sort: i64 = conn.query_row("SELECT COALESCE(MAX(sort_index), -1) + 1 FROM subjects", [], |r| r.get(0))?;
+    ensure_platform_exists(conn, platform_id)?;
+    let sort: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_index), -1) + 1 FROM subjects WHERE platform_id = ?1",
+        params![platform_id],
+        |r| r.get(0),
+    )?;
     let id = new_id();
     conn.execute(
-        "INSERT INTO subjects(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![id, name, sort, now()],
+        "INSERT INTO subjects(id, platform_id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![id, platform_id, name, sort, now()],
     )
-    .map_err(|e| map_unique_violation(e, "科目名称已存在"))?;
-    Ok(SubjectDto { id, name: name.to_string(), sort_index: sort })
+    .map_err(|e| map_unique_violation(e, "该平台下已存在同名科目"))?;
+    Ok(SubjectDto { id, platform_id: platform_id.to_string(), name: name.to_string(), sort_index: sort })
 }
 
 pub fn rename_subject(conn: &Connection, id: &str, name: &str) -> AppResult<SubjectDto> {
@@ -98,14 +186,16 @@ pub fn rename_subject(conn: &Connection, id: &str, name: &str) -> AppResult<Subj
     if name.is_empty() {
         return Err(AppError::validation("科目名称不能为空"));
     }
-    let n = conn
-        .execute("UPDATE subjects SET name = ?1, updated_at = ?2 WHERE id = ?3", params![name, now(), id])
-        .map_err(|e| map_unique_violation(e, "科目名称已存在"))?;
-    if n == 0 {
+    let platform_id: Option<Option<String>> = conn
+        .query_row("SELECT platform_id FROM subjects WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?;
+    let Some(platform_id) = platform_id else {
         return Err(AppError::not_found("科目"));
-    }
+    };
+    conn.execute("UPDATE subjects SET name = ?1, updated_at = ?2 WHERE id = ?3", params![name, now(), id])
+        .map_err(|e| map_unique_violation(e, "该平台下已存在同名科目"))?;
     let sort: i64 = conn.query_row("SELECT sort_index FROM subjects WHERE id = ?1", params![id], |r| r.get(0))?;
-    Ok(SubjectDto { id: id.to_string(), name: name.to_string(), sort_index: sort })
+    Ok(SubjectDto { id: id.to_string(), platform_id: platform_id.unwrap_or_default(), name: name.to_string(), sort_index: sort })
 }
 
 pub fn delete_subject(conn: &Connection, id: &str) -> AppResult<()> {
@@ -174,12 +264,16 @@ fn ensure_platform_exists(conn: &Connection, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn ensure_subject_exists(conn: &Connection, id: &str) -> AppResult<()> {
-    let exists: Option<i64> = conn.query_row("SELECT 1 FROM subjects WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
-    if exists.is_none() {
-        return Err(AppError::validation("所选科目不存在"));
+/// 科目现在归属某个平台：创建资料/章节时必须校验科目属于该平台
+fn ensure_subject_in_platform(conn: &Connection, platform_id: &str, subject_id: &str) -> AppResult<()> {
+    let owner: Option<Option<String>> = conn
+        .query_row("SELECT platform_id FROM subjects WHERE id = ?1", params![subject_id], |r| r.get(0))
+        .optional()?;
+    match owner {
+        None => Err(AppError::validation("所选科目不存在")),
+        Some(owner) if owner.as_deref() != Some(platform_id) => Err(AppError::validation("所选科目不属于该平台")),
+        Some(_) => Ok(()),
     }
-    Ok(())
 }
 
 pub fn create_material(conn: &Connection, platform_id: &str, subject_id: &str, name: &str) -> AppResult<MaterialDto> {
@@ -188,7 +282,7 @@ pub fn create_material(conn: &Connection, platform_id: &str, subject_id: &str, n
         return Err(AppError::validation("资料名称不能为空"));
     }
     ensure_platform_exists(conn, platform_id)?;
-    ensure_subject_exists(conn, subject_id)?;
+    ensure_subject_in_platform(conn, platform_id, subject_id)?;
     let sort: i64 = conn.query_row(
         "SELECT COALESCE(MAX(sort_index), -1) + 1 FROM materials WHERE platform_id = ?1 AND subject_id = ?2",
         params![platform_id, subject_id],
@@ -225,7 +319,7 @@ pub fn rename_material(conn: &Connection, id: &str, name: &str) -> AppResult<Mat
 
 pub fn move_material(conn: &Connection, id: &str, platform_id: &str, subject_id: &str) -> AppResult<MaterialDto> {
     ensure_platform_exists(conn, platform_id)?;
-    ensure_subject_exists(conn, subject_id)?;
+    ensure_subject_in_platform(conn, platform_id, subject_id)?;
     let sort: i64 = conn.query_row(
         "SELECT COALESCE(MAX(sort_index), -1) + 1 FROM materials WHERE platform_id = ?1 AND subject_id = ?2",
         params![platform_id, subject_id],
@@ -346,7 +440,7 @@ pub fn create_chapter_entry(conn: &Connection, platform_id: &str, subject_id: &s
         return Err(AppError::validation("章节名称不能为空"));
     }
     ensure_platform_exists(conn, platform_id)?;
-    ensure_subject_exists(conn, subject_id)?;
+    ensure_subject_in_platform(conn, platform_id, subject_id)?;
     let dup: i64 = conn.query_row(
         "SELECT COUNT(*) FROM chapters c JOIN materials m ON m.id = c.material_id WHERE m.platform_id = ?1 AND m.subject_id = ?2 AND c.title = ?3",
         params![platform_id, subject_id, title],
@@ -417,36 +511,41 @@ pub fn chapter_counts(conn: &Connection, chapter_id: &str) -> AppResult<(i64, i6
     Ok((total, confirmed, pending, flagged, jobs))
 }
 
-/// 组装完整目录树：平台 -> 科目 -> 资料 -> 章节（带计数）
+/// 组装完整目录树：学科 -> 平台 -> 科目 -> 资料 -> 章节（带计数）
 pub fn get_catalogue_tree(conn: &Connection) -> AppResult<CatalogueTree> {
+    let disciplines = list_disciplines(conn)?;
     let platforms = list_platforms(conn)?;
     let subjects = list_subjects(conn)?;
     let materials = list_materials(conn)?;
-    let mut nodes: Vec<PlatformNode> = Vec::new();
-    for p in platforms {
-        let mut subject_nodes: Vec<SubjectNode> = Vec::new();
-        for s in &subjects {
-            let mut mat_nodes: Vec<MaterialNode> = Vec::new();
-            for m in materials.iter().filter(|m| m.platform_id == p.id && m.subject_id == s.id) {
-                let sources = super::source_repo::list_sources(conn, &m.id)?;
-                let chapters = list_chapters(conn, &m.id)?;
-                let mut chapter_nodes = Vec::new();
-                for c in chapters {
-                    let (total, confirmed, pending, flagged, jobs) = chapter_counts(conn, &c.id)?;
-                    chapter_nodes.push(ChapterNode {
-                        chapter: c,
-                        question_count: total,
-                        confirmed_count: confirmed,
-                        pending_count: pending,
-                        flagged_count: flagged,
-                        job_count: jobs,
-                    });
+    let mut disc_nodes: Vec<DisciplineNode> = Vec::new();
+    for d in disciplines {
+        let mut platform_nodes: Vec<PlatformNode> = Vec::new();
+        for p in platforms.iter().filter(|p| p.discipline_id == d.id) {
+            let mut subject_nodes: Vec<SubjectNode> = Vec::new();
+            for s in subjects.iter().filter(|s| s.platform_id == p.id) {
+                let mut mat_nodes: Vec<MaterialNode> = Vec::new();
+                for m in materials.iter().filter(|m| m.platform_id == p.id && m.subject_id == s.id) {
+                    let sources = super::source_repo::list_sources(conn, &m.id)?;
+                    let chapters = list_chapters(conn, &m.id)?;
+                    let mut chapter_nodes = Vec::new();
+                    for c in chapters {
+                        let (total, confirmed, pending, flagged, jobs) = chapter_counts(conn, &c.id)?;
+                        chapter_nodes.push(ChapterNode {
+                            chapter: c,
+                            question_count: total,
+                            confirmed_count: confirmed,
+                            pending_count: pending,
+                            flagged_count: flagged,
+                            job_count: jobs,
+                        });
+                    }
+                    mat_nodes.push(MaterialNode { material: m.clone(), sources, chapters: chapter_nodes });
                 }
-                mat_nodes.push(MaterialNode { material: m.clone(), sources, chapters: chapter_nodes });
+                subject_nodes.push(SubjectNode { subject: s.clone(), materials: mat_nodes });
             }
-            subject_nodes.push(SubjectNode { subject: s.clone(), materials: mat_nodes });
+            platform_nodes.push(PlatformNode { platform: p.clone(), subjects: subject_nodes });
         }
-        nodes.push(PlatformNode { platform: p, subjects: subject_nodes });
+        disc_nodes.push(DisciplineNode { discipline: d, platforms: platform_nodes });
     }
-    Ok(CatalogueTree { platforms: nodes })
+    Ok(CatalogueTree { disciplines: disc_nodes })
 }

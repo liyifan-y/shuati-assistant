@@ -1,0 +1,162 @@
+# 助手入库 SOP（换新对话 / 新书 / 新考试通用流程）
+
+> 这份文档写给**新对话里的助手**（也写给用户看）：照此执行即可，不需要读之前的聊天记录。
+
+## 0. 角色与分工
+
+- **桌面软件（综合刷题助手）**：管理目录、把用户选好的 PDF 上传到「收件箱」（`inbox_uploads` 表）、刷题 / 改题 / 答题卡 / 统计 / 备份恢复。软件**没有内置 AI**。
+- **助手**：就是用户在 WorkBuddy 对话里说话的对象（你）。你在这台电脑上运行本工程的解析脚本，把收件箱里的 PDF 解析成「学科 → 平台 → 科目 → 章节 → 题目 + 答案 + 解析」写进本机题库。用户不用自己做命令行操作。
+- **用户只需要**：在软件里上传 PDF，然后在对话里发一句话（见第 2 节模板）。
+
+## 1. 固定路径与本机环境
+
+| 项 | 路径 / 值 |
+|---|---|
+| 工程目录 | `D:\workbudy结果\CPA刷题桌面软件` |
+| 入库脚本 | `D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py` |
+| 带 PyMuPDF 的 Python | `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe` |
+| 题库数据目录 | 由 `%APPDATA%\com.cpastudy.desktop\root.json` 的 `dataRoot` 指定，本机当前为 `D:\课程\CPA\cpa刷题`（`cpa-study.db`、`sources/`、`inbox/`、`backups/`） |
+| 备份目录 | `<dataRoot>\backups\`（每次写入前脚本自动 `VACUUM INTO` 生成 `cpa-direct-import-<时间>.db`） |
+
+> 数据目录不是默认 LOCALAPPDATA，而是指向 `D:\课程\CPA\cpa刷题`；脚本不传 `--db` 时会自动读 `root.json`。**做实验请复制副本并用 `--db` 指到副本，别直接试真实库。**
+
+## 2. 用户操作 + 新对话开场模板
+
+用户在软件里的操作：
+1. 左侧「题库」按 **学科 → 平台 → 科目 → 章节** 建目录（没有就点右上角「＋ 学科」，在学科行点「＋平台」，平台行点「＋科目」，科目行点「＋章节」）。
+   - 学科示例：注册会计师、中级会计职称、税务师、法考……
+   - 每个平台拥有**自己独立的科目列表**：斯尔下的「税法」与东奥下的「税法」互不影响。
+2. 点中章节（或右侧直接选）→ 上传面板 **① 目标科目 → ② 目标章节** → 选题目 PDF 与答案 PDF → 「上传到收件箱」，记录显示「待解析」。
+   - 整本书也可以直接上传到该科目下任意一个占位章节（例如刚建的「1」）：若该科目下还没有题目，助手会自动按整本入库并建好全部章节。
+3. 换到**新的对话**（或本对话）发下面这句：
+
+```text
+请阅读 D:\workbudy结果\CPA刷题桌面软件\docs\助手入库SOP.md，然后按里面的流程处理收件箱里待解析的资料。
+```
+
+## 3. 助手标准流程
+
+先设好命令别名（PowerShell 或 bash 均可；以下是 PowerShell）：
+
+```powershell
+$PY = "C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+$S  = "D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py"
+```
+
+### Step 1 查看收件箱
+
+```powershell
+& $PY $S --list-inbox
+```
+
+输出每条待解析记录的 `id / discipline_name / platform_name / subject_name / chapter_title / question_file_name / answer_file_name / 字节数`。
+- 没有待解析记录 → 告诉用户：软件里还没有上传，请先在题库页上传题目与答案 PDF。
+- 有记录 → 继续。
+
+### Step 2A 已适配过的书（斯尔《只做好题》系列：会计 / 税法）
+
+一条命令处理全部待解析上传：
+
+```powershell
+& $PY $S --inbox-all --apply
+```
+
+脚本行为（自动判断，无需你手动选模式）：
+1. 写前备份：`<dataRoot>\backups\cpa-direct-import-<时间>.db`。
+2. **单章模式**：目标章节标题含「第X章 …」，或上传的 PDF 本身只有一章 → 只替换目标章节的题目（校验页码范围），记录标 `done`。
+3. **整本模式**（自动）：目标章节是占位名（没有「第X章」，如「1」），但 PDF 含多章，且该科目下**还没有任何题目** → 解析整本书，在目标平台/科目下创建（或复用）内部资料「`<科目>练习`」，删除空的占位章节与容器，写入全部章节与题目（全部 `confirmed`，每题带题目册 / 答案册两条来源页），清理收件箱记录和 `inbox/<upload_id>/` 副本。
+4. **保护**：多章 PDF 但目标章节标题没有「第X章」，且该科目下已有题目 → 报错并保持 `pending`，不改动任何数据（提示把目标章节改名为「第X章 …」后重传，或分章上传）。
+
+成功输出 `已入库：{...}`，退出码 0；失败退出码 1 并打印原因（保持 `pending`）。
+软件（如果在运行）每 5 秒轮询收件箱，入库后会自动刷新目录并提示；即使当时没开软件，下次打开也能看到。
+
+### Step 3 入库后校验（每次必做，用数据说话）
+
+把下面脚本里的 `SUBJECT` 改成刚入库的科目名，整段粘贴到终端执行即可（自动从 `root.json` 找数据目录）：
+
+```powershell
+@'
+import sqlite3, json, os
+from pathlib import Path
+SUBJECT = "税法"   # ← 改成刚入库的科目名
+root = Path(json.loads((Path(os.environ["APPDATA"]) / "com.cpastudy.desktop" / "root.json").read_text(encoding="utf-8"))["dataRoot"])
+con = sqlite3.connect(str(root / "cpa-study.db")); con.row_factory = sqlite3.Row
+rows = con.execute("select s.id subject_id, s.name subject, p.id platform_id, p.name platform, d.name discipline from subjects s join platforms p on p.id=s.platform_id join disciplines d on d.id=p.discipline_id where s.name=?", (SUBJECT,)).fetchall()
+for r in rows:
+    ch = con.execute("select count(*) n, coalesce(sum((select count(*) from questions q where q.chapter_id=c.id and q.deleted_at is null)),0) qn from chapters c join materials m on m.id=c.material_id where m.platform_id=? and m.subject_id=?", (r["platform_id"], r["subject_id"])).fetchone()
+    kinds = con.execute("select q.kind, count(*) from questions q join chapters c on c.id=q.chapter_id join materials m on m.id=c.material_id where m.platform_id=? and m.subject_id=? and q.deleted_at is null group by q.kind", (r["platform_id"], r["subject_id"])).fetchall()
+    bad = con.execute("select count(*) from questions q join chapters c on c.id=q.chapter_id join materials m on m.id=c.material_id where m.platform_id=? and m.subject_id=? and q.deleted_at is null and (q.review_status<>'confirmed' or (select count(*) from question_sources s where s.question_id=q.id)<>2 or q.explanation is null or length(trim(q.explanation))<5)", (r["platform_id"], r["subject_id"])).fetchone()[0]
+    badpages = con.execute("select count(*) from question_sources s join questions q on q.id=s.question_id join chapters c on c.id=q.chapter_id join materials m on m.id=c.material_id join source_documents sd on sd.id=s.source_id where m.platform_id=? and m.subject_id=? and (s.page_start<1 or s.page_end>sd.page_count)", (r["platform_id"], r["subject_id"])).fetchone()[0]
+    print(f"{r['discipline']} / {r['platform']} / {r['subject']}: {ch['n']} 章 {ch['qn']} 题 | kinds={[(k[0], k[1]) for k in kinds]} | 不合格题={bad} 越界页码={badpages}")
+print("pending inbox:", con.execute("select count(*) from inbox_uploads where status='pending'").fetchone()[0], "| fk issues:", con.execute("PRAGMA foreign_key_check").fetchall()[:3])
+print("全部已入库:", con.execute("select d.name, p.name, s.name, count(distinct c.id) ch, count(q.id) q from subjects s join platforms p on p.id=s.platform_id join disciplines d on d.id=p.discipline_id left join materials m on m.subject_id=s.id left join chapters c on c.material_id=m.id left join questions q on q.chapter_id=c.id and q.deleted_at is null group by s.id having count(q.id)>0 order by d.sort_index, p.sort_index, s.sort_index").fetchall())
+'@ | & $PY -
+```
+
+校验清单：
+- 该学科/平台/科目下的章节数、题目总数、题型分布（single_choice / multiple_choice / calculation / comprehensive）；
+- 所有题 `review_status='confirmed'`，`deleted_at IS NULL`；
+- 每题 2 条 `question_sources`（question + answer），且 `page_start>=1`、`page_end <= source_documents.page_count`；
+- 解析/参考答案非空；选择题 4 个选项 A–D、答案字母个数与题型一致；
+- 其它科目题数没有被改动（当前基线：注册会计师/斯尔/会计 624 题；注册会计师/斯尔/税法 635 题）；
+- `PRAGMA foreign_key_check` 为空；`inbox_uploads` 无 `pending`。
+
+然后把结果告诉用户：入库到哪个 学科/平台/科目、多少章多少题、备份文件路径，并让他看软件题库页（没自动刷新就点一下「刷新」或重新点「题库」）。
+
+### Step 2B 新出版社 / 新考试 / 新排版（脚本尚未适配）
+
+1. **在副本上工作**：用 Python `sqlite3` 的 backup API（或 `VACUUM INTO`）把 `<dataRoot>\cpa-study.db` 复制到 `D:\cpa-tools\tmp\<测试目录>\cpa-study.db`，把 `sources/` 也复制过去；后续命令加 `--db <副本路径>`，不要碰真实库。
+2. **看样本**：用 PyMuPDF 打印题目册 / 答案册各几页的原始文本行，确认：
+   - 页眉页脚 / 广告 / 水印行有哪些（需要过滤）；
+   - 章节起始怎么标识（正文页眉「第X章 …」或首页章标题 + 题型分节）；
+   - 题型分节名称（单项选择题 / 多项选择题 / 计算分析题 / 计算问答题 / 综合题 / 简答题…）；
+   - 题号格式（`2.1`、`1.` 等）、选项格式（`A.` / `A．` / `A、`）、答案解析标记（`斯尔解析`、`【答案】`、`【解析】`、答案表 + 解析等）。
+3. **适配 `ingest_siyer_bank.py`（或新写 importer）**：
+   - 目录结构已变更为四级：`disciplines`(id,name) → `platforms`(discipline_id) → `subjects`(platform_id) → `materials`(platform_id, subject_id) → `chapters` → `questions…`；
+   - 现有 `is_furniture / find_q_chapters / find_a_chapters / parse_questions / parse_details / _validate_and_build / extract_book / apply_book / process_inbox_upload` 可作模板；
+   - 写库统一走 `insert_chapter_questions(conn, chapter_id, q_src_id, a_src_id, questions, now)`；来源 PDF 用 `ensure_source(conn, data_root, material_id, role, path)` 复制进 `sources/<sha16>/`；
+   - 质检必须保留：4 个非空选项 A–D、单选 1 个 / 多选 2–4 个答案字母且都在 A–D、解析非空、题型与答案册一致、题号连续；质检不过要抛错并回滚（保持 pending）。
+4. **回归**：用 `sources/` 里已入库的会计两册 PDF 重跑 `extract_book`，与库内 624 题逐字段（kind/stem/options/correct_keys/explanation）比对 **0 差异**；再在副本上测试收件箱 / 整书导入；确认无误才可去掉 `--db` 对真实库执行。
+5. **整书 CLI**（直接解析一本新书，不经收件箱；适合批量或调试）：
+
+```powershell
+& $PY $S --question-pdf "D:\路径\题目.pdf" --answer-pdf "D:\路径\答案.pdf" `
+  --discipline "注册会计师" --platform "斯尔" --subject "税法" --material "税法练习" `
+  --ensure-material --apply
+```
+
+- `--discipline`：学科名。同名平台存在于多个学科下时**必须**指定；否则报错提醒。
+- `--ensure-material`：平台下没有该科目时自动新建；`--apply` 才写入（不加只试解析并打印各章题量）。
+- 不加 `--db` 时写真实库（脚本同样先自动备份）。
+
+## 4. 安全红线
+
+- **写前必须备份**（脚本自动做；不要用 `--no-backup` 处理真实库）。
+- **失败保持 pending，不改真实库**；不要手工拼 SQL 补数据。
+- **整本自动模式只在目标科目 0 题时触发**；已有题的科目只能按章替换（标题必须含「第X章」）。
+- **不要把用户的 PDF、题库、备份提交进 Git**（`.gitignore` 已排除；`release/` 也不入库）。
+- **不要改动 `identifier`（`com.cpastudy.desktop`）**：`root.json` 数据目录指针依赖它，改了软件会找不到现有题库。
+- 不要对真实库做实验；副本路径用 `D:\cpa-tools\tmp\...`，用完可删。
+- 不要编造入库结果：以数据库查询与实际输出为准。
+
+## 5. 当前已适配书目与基线
+
+| 学科 | 平台 | 科目 | 章节 | 题数（单选 / 多选 / 计算 / 综合） |
+|---|---|---|---|---|
+| 注册会计师 | 斯尔 | 会计 | 30 | 624（323 / 239 / 27 / 35） |
+| 注册会计师 | 斯尔 | 税法 | 14 | 635（306 / 269 / 41 / 19） |
+
+目录结构（v0.3.0 / schema v3）：**学科 → 平台 → 科目 → 章节**；平台归属学科、科目归属平台（每个平台独立科目列表）。资料（materials）仍是内部容器，界面不显示。
+
+## 6. 常见问题排查
+
+| 现象 | 处理 |
+|---|---|
+| `找不到…平台「X」/ 科目「Y」` | 先在软件里按 学科→平台→科目 建好；整书 CLI 可加 `--ensure-material` 自动建科目 |
+| `存在多个学科下的同名平台` | 加 `--discipline "学科名"`（或先确认上传目标章节属于哪个学科） |
+| `目标章节…没有「第X章」，且该科目下已有 N 道题` | 在软件把目标章节改名为「第X章 …」后重传（只替换该章），或在新学科/新平台/新科目下整本上传 |
+| 题号不连续 / 质检失败（如某题选项不完整、缺答案） | 打开报错指到的 PDF 页对照原始行，通常是排版/OCR 差异；调整解析规则，做会计回归后重试 |
+| 数据库被占用 / locked | 脚本有 10s busy_timeout；重试一次，仍失败请用户先关闭软件再执行（完成后重新打开） |
+| 收件箱记录缺答案 PDF | 让用户在软件删除该记录，重新上传题目 + 答案两个 PDF |
+| 解析完成但软件界面还是旧的 | 让用户点一下「刷新」，或重新点左侧「题库」 |
+| 新对话读不到历史 | 正常：所有规则都在本文件与工程里，按本文件执行即可 |

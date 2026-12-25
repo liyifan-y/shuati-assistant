@@ -613,12 +613,29 @@ h4 {
   white-space: nowrap;
 }
 
+/* 四级目录：学科 → 平台 → 科目 → 章节 */
+.tree-discipline > .tree-row {
+  padding-left: 0;
+}
+
+.tree-discipline > .tree-row .tree-label {
+  font-weight: 700;
+}
+
+.tree-platform > .tree-row {
+  padding-left: 14px;
+}
+
 .tree-platform > .tree-row .tree-label {
   font-weight: 600;
 }
 
 .tree-subject {
-  padding-left: 16px;
+  padding-left: 28px;
+}
+
+.tree-chapter {
+  padding-left: 44px;
 }
 
 /* 没有章节的科目：占位保持与有折叠箭头的科目对齐 */
@@ -628,13 +645,21 @@ h4 {
   flex: 0 0 18px;
 }
 
-/* 目录内联新建行（科目下「＋章节」等）：输入框占满剩余宽度，避免被 width:100% 的其它控件挤成 0 宽 */
+/* 目录内联新建行（学科下「＋平台」、平台下「＋科目」、科目下「＋章节」）：输入框占满剩余宽度 */
 .tree-add-wrap {
   padding: 2px 4px 6px 16px;
 }
 
+.tree-add-wrap.lv-platform {
+  padding-left: 22px;
+}
+
+.tree-add-wrap.lv-subject {
+  padding-left: 36px;
+}
+
 .tree-add-wrap.subj {
-  padding-left: 28px;
+  padding-left: 50px;
 }
 
 .tree-add-material {
@@ -678,28 +703,31 @@ h4 {
   padding-left: 34px;
 }
 
-/* 目录层级：平台 → 科目 → 章节（章节直接挂在科目下，资料层不再显示） */
+/* 目录层级：学科 → 平台 → 科目 → 章节（章节直接挂在科目下，资料层不再显示） */
 .tree-chapter {
-  padding-left: 34px;
   color: var(--text-2);
 }
 
-.tree-subject .add-chapter-btn {
+.add-chapter-btn,
+.add-child-btn {
   margin-left: auto;
   flex: 0 0 auto;
   color: var(--primary);
   white-space: nowrap;
 }
 
-/* 悬停出现行内操作按钮时，「＋章节」固定在最右侧（不被两个 auto 外边距挤到中间） */
-.tree-subject:hover .add-chapter-btn,
-.tree-subject:focus-within .add-chapter-btn {
-  margin-left: 2px;
-}
-
-.tree-subject .add-chapter-btn:hover {
+.add-chapter-btn:hover,
+.add-child-btn:hover {
   background: var(--primary-soft);
   color: var(--primary);
+}
+
+/* 悬停出现行内操作按钮时，最右侧的新建按钮保持贴右（不被两个 auto 外边距挤到中间） */
+.tree-row:hover .add-chapter-btn,
+.tree-row:focus-within .add-chapter-btn,
+.tree-row:hover .add-child-btn,
+.tree-row:focus-within .add-child-btn {
+  margin-left: 2px;
 }
 
 .tree-chapter.selected .tree-label {
@@ -1239,6 +1267,20 @@ pre.code {
 }
 
 /* ---------- upload panel（题库页右栏：按章节上传题目/答案 PDF） ---------- */
+/* 上传面板：目标科目 / 目标章节 两级选择 */
+.upload-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 1000px) {
+  .upload-pick-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .upload-file-row {
   display: flex;
   align-items: center;

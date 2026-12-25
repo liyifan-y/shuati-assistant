@@ -6,16 +6,20 @@ use cpa_study_lib::services::{backup_service, inbox_service, practice_service, r
 
 fn seed_chapter(ctx: &cpa_study_lib::context::AppCtx) -> (String, String) {
     let now = now_utc();
-    let (platform_id, subject_id, material_id, chapter_id) = (new_id(), new_id(), new_id(), new_id());
+    let (discipline_id, platform_id, subject_id, material_id, chapter_id) = (new_id(), new_id(), new_id(), new_id(), new_id());
     let source_id = new_id();
     ctx.with_db(|conn| -> AppResult<()> {
         conn.execute(
-            "INSERT INTO platforms(id,name,sort_index,created_at,updated_at) VALUES (?1,'测试平台',0,?2,?2)",
-            rusqlite::params![platform_id, now],
+            "INSERT INTO disciplines(id,name,sort_index,created_at,updated_at) VALUES (?1,'测试学科',0,?2,?2)",
+            rusqlite::params![discipline_id, now],
         )?;
         conn.execute(
-            "INSERT INTO subjects(id,name,sort_index,created_at,updated_at) VALUES (?1,'测试科目',0,?2,?2)",
-            rusqlite::params![subject_id, now],
+            "INSERT INTO platforms(id,discipline_id,name,sort_index,created_at,updated_at) VALUES (?1,?2,'测试平台',0,?3,?3)",
+            rusqlite::params![platform_id, discipline_id, now],
+        )?;
+        conn.execute(
+            "INSERT INTO subjects(id,platform_id,name,sort_index,created_at,updated_at) VALUES (?1,?2,'测试科目',0,?3,?3)",
+            rusqlite::params![subject_id, platform_id, now],
         )?;
         conn.execute(
             "INSERT INTO materials(id,platform_id,subject_id,name,sort_index,created_at,updated_at) VALUES (?1,?2,?3,'测试资料',0,?4,?4)",

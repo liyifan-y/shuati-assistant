@@ -53,8 +53,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // 题库目录：平台 / 科目 / 章节
+            // 题库目录：学科 / 平台 / 科目 / 章节
             commands::catalog::get_catalogue_tree,
+            commands::catalog::create_discipline,
+            commands::catalog::rename_discipline,
+            commands::catalog::delete_discipline,
+            commands::catalog::reorder_disciplines,
             commands::catalog::create_platform,
             commands::catalog::rename_platform,
             commands::catalog::delete_platform,

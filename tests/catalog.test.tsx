@@ -16,16 +16,20 @@ import { ApiError } from '../src/shared/api';
 
 const callMock = vi.mocked(call);
 
-describe('CatalogPage（题库目录）', () => {
-  it('目录按 平台 → 科目 → 章节 展示，不再露出资料层', async () => {
+describe('CatalogPage（题库目录：学科 → 平台 → 科目 → 章节）', () => {
+  it('目录按 学科 → 平台 → 科目 → 章节 展示，不露出资料层', async () => {
     callMock.mockReset();
     renderWithApp(<CatalogPage />, makeAppValue(sampleTree()));
+    expect(screen.getByText('注册会计师')).toBeInTheDocument();
+    expect(screen.getByText('中级会计职称')).toBeInTheDocument();
     expect(screen.getByText('斯尔')).toBeInTheDocument();
-    expect(screen.getByText('东奥')).toBeInTheDocument();
-    // 默认展开有章节的平台；该平台下所有科目（会计、审计）与章节直接可见
+    // 默认展开有章节的学科与平台；该平台下所有科目（会计、审计、税法）与章节直接可见
     await waitFor(() => expect(screen.getAllByText('会计').length).toBeGreaterThan(0));
     expect(screen.getAllByText('审计').length).toBeGreaterThan(0);
+    expect(screen.getByText('税法')).toBeInTheDocument();
     expect(screen.getAllByText('第一章 会计概述').length).toBeGreaterThan(0);
+    // 没有章节的学科（中级会计职称）默认收起，不显示其平台
+    expect(screen.queryByText('中级会计实务')).toBeNull();
     // 资料名「打好基础」只存在于数据底层，不在目录或右侧标题里出现
     expect(screen.queryByText('打好基础')).toBeNull();
     // 已确认计数
@@ -43,19 +47,34 @@ describe('CatalogPage（题库目录）', () => {
     expect(value.setMaterialId).toHaveBeenCalledWith('m1');
   });
 
-  it('未选章节时右侧仍显示上传对话框，可通过「目标章节」下拉选择章节', async () => {
+  it('未选章节时右侧仍显示上传对话框，可通过「目标科目 → 目标章节」两级选择', async () => {
     callMock.mockReset();
     const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
     renderWithApp(<CatalogPage />, value);
-    expect(screen.getByText('选择章节并上传 PDF')).toBeInTheDocument();
-    const select = screen.getByLabelText('目标章节');
-    expect(select).toHaveValue('');
-    await userEvent.selectOptions(select, 'ch1');
+    expect(screen.getByText('选择科目与章节并上传 PDF')).toBeInTheDocument();
+    const subjectSelect = screen.getByLabelText('目标科目');
+    const chapterSelect = screen.getByLabelText('目标章节');
+    expect(subjectSelect).toHaveValue('');
+    expect(chapterSelect).toBeDisabled();
+    // 目标科目下拉按 学科 / 平台 / 科目 标注；选中后自动落到该科目第一章
+    expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 会计（1 章）' })).toBeInTheDocument();
+    await userEvent.selectOptions(subjectSelect, 's1');
     expect(value.setChapterId).toHaveBeenCalledWith('ch1');
     expect(value.setMaterialId).toHaveBeenCalledWith('m1');
   });
 
-  it('科目行有「＋章节」入口：输入时即时预览，「建」按钮随输入启用/禁用', async () => {
+  it('目标科目只列出已有章节的科目；展开东奥后可在目录看到它自己的科目', async () => {
+    callMock.mockReset();
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
+    renderWithApp(<CatalogPage />, value);
+    // 东奥 / 会计 没有章节，不在可选科目里
+    expect(screen.queryByRole('option', { name: /东奥 \/ 会计/ })).toBeNull();
+    // 展开东奥后，在目录里能看到它的科目
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 东奥' }));
+    expect(screen.getByRole('button', { name: '在 东奥 / 会计 下新建章节' })).toBeInTheDocument();
+  });
+
+  it('科目行有「＋章节」入口：输入时即时预览四级路径，「建」按钮随输入启用/禁用', async () => {
     callMock.mockReset();
     const value = makeAppValue(sampleTree());
     renderWithApp(<CatalogPage />, value);
@@ -67,7 +86,7 @@ describe('CatalogPage（题库目录）', () => {
     expect(screen.getByText('输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案 PDF')).toBeInTheDocument();
     await userEvent.type(input, '第二章 存货');
     expect(btn).toBeEnabled();
-    expect(screen.getByText('斯尔 / 会计 / 第二章 存货')).toBeInTheDocument();
+    expect(screen.getByText('注册会计师 / 斯尔 / 会计 / 第二章 存货')).toBeInTheDocument();
     expect(callMock).not.toHaveBeenCalledWith('create_chapter_entry', expect.anything());
   });
 
@@ -113,7 +132,7 @@ describe('CatalogPage（题库目录）', () => {
     expect(value.setChapterId).toHaveBeenCalledWith('ch3');
   });
 
-  it('新建章节重名时通过 toast 提示后端错误', async () => {
+  it('新建章节重名时通过 toast 提示后端错误，表单保留', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
       if (name === 'create_chapter_entry') {
@@ -127,21 +146,7 @@ describe('CatalogPage（题库目录）', () => {
     const input = await screen.findByLabelText('新章节名称');
     await userEvent.type(input, '第一章 会计概述{Enter}');
     await waitFor(() => expect(value.toast).toHaveBeenCalledWith('该科目下已存在章节「第一章 会计概述」', 'error'));
-    // 失败时表单保留，方便修改
     expect(screen.getByLabelText('新章节名称')).toBeInTheDocument();
-  });
-
-  it('科目行可直接删除科目（带确认）', async () => {
-    callMock.mockReset();
-    callMock.mockImplementation(async () => null as never);
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const value = makeAppValue(sampleTree(), { chapterId: null, materialId: null });
-    renderWithApp(<CatalogPage />, value);
-    const deleteButtons = await screen.findAllByTitle('删除科目');
-    await userEvent.click(deleteButtons[0]);
-    await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_subject', { id: 's1' }));
-    expect(confirmSpy).toHaveBeenCalled();
-    confirmSpy.mockRestore();
   });
 
   it('科目可以收起/展开章节：点科目名或箭头都能折叠，收起后章节隐藏', async () => {
@@ -149,42 +154,53 @@ describe('CatalogPage（题库目录）', () => {
     renderWithApp(<CatalogPage />, makeAppValue(sampleTree()));
     const tree = screen.getByRole('tree', { name: '题库目录' });
     expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
-    // 有章节的科目带折叠箭头
-    const collapseBtn = screen.getByRole('button', { name: '收起科目 会计' });
-    expect(collapseBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起科目 会计' })).toBeInTheDocument();
 
     await userEvent.click(within(tree).getByText('会计'));
     await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
     expect(screen.getByRole('button', { name: '展开科目 会计' })).toBeInTheDocument();
-    // 收起只是隐藏，计数仍在（平台行与科目行各一个「1 章」）
     expect(within(tree).getAllByText('1 章').length).toBeGreaterThanOrEqual(2);
 
-    // 用箭头按钮再展开
     await userEvent.click(screen.getByRole('button', { name: '展开科目 会计' }));
     expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
   });
 
-  it('平台全部收起后，目录刷新不会把用户手动收起的平台重新展开', async () => {
+  it('学科 / 平台可以收起展开；平台全部收起后，目录刷新不会把用户手动收起的平台重新展开', async () => {
     callMock.mockReset();
     const first = makeAppValue(sampleTree());
     const { rerender } = renderWithApp(<CatalogPage />, first);
     const tree = screen.getByRole('tree', { name: '题库目录' });
     expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
+
+    // 展开没有章节的学科（中级会计职称）→ 出现它自己的平台（斯尔）；再展开该平台出现它的科目
+    await userEvent.click(screen.getByRole('button', { name: '展开学科 中级会计职称' }));
+    const midDisc = screen.getByText('中级会计职称').closest('.tree-discipline') as HTMLElement;
+    await userEvent.click(within(midDisc).getByRole('button', { name: '展开平台 斯尔' }));
+    expect(await screen.findByText('中级会计实务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起学科 中级会计职称' })).toBeInTheDocument();
+    // 收起学科 → 平台/科目隐藏
+    await userEvent.click(screen.getByRole('button', { name: '收起学科 中级会计职称' }));
+    await waitFor(() => expect(screen.queryByText('中级会计实务')).toBeNull());
+
+    // 收起斯尔平台（章节、科目隐藏）
     await userEvent.click(screen.getByRole('button', { name: '收起平台 斯尔' }));
     await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
-    // 模拟 reloadTree：同一个已挂载页面收到新的树对象（新引用）
+    expect(screen.queryByRole('button', { name: '在 斯尔 / 会计 下新建章节' })).toBeNull();
+    // 模拟 reloadTree：同一个已挂载页面收到新的树对象（新引用），仍保持收起
     const fresh = makeAppValue(sampleTree());
     rerender(
       <AppContext.Provider value={fresh}>
         <CatalogPage />
       </AppContext.Provider>,
     );
-    // 仍保持收起，不会被自动展开
     await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
     expect(screen.queryByRole('button', { name: '收起科目 会计' })).toBeNull();
+    // 再展开斯尔：科目和章节回来
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 斯尔' }));
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
   });
 
-  it('两个平台都展开时，＋章节只出现在所点的那个平台科目下，并建到该平台', async () => {
+  it('两个平台都展开时，＋章节只出现在所点的那个平台科目下，并建到该平台（各自独立的科目 id）', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
       if (name === 'create_chapter_entry') {
@@ -194,38 +210,100 @@ describe('CatalogPage（题库目录）', () => {
     });
     const value = makeAppValue(sampleTree());
     renderWithApp(<CatalogPage />, value);
-    // 展开东奥（p2）
     await userEvent.click(await screen.findByRole('button', { name: '展开平台 东奥' }));
-    // 两个平台下各有一个「会计」，点击东奥的＋章节
     await userEvent.click(screen.getByRole('button', { name: '在 东奥 / 会计 下新建章节' }));
-    // 只出现一个新建输入框（不会同时出现在斯尔的会计下）
     const inputs = await screen.findAllByLabelText('新章节名称');
     expect(inputs).toHaveLength(1);
     await userEvent.type(inputs[0], '第一章 总论');
-    // 预览显示的是东奥
-    expect(screen.getByText('东奥 / 会计 / 第一章 总论')).toBeInTheDocument();
-    expect(screen.queryByText('斯尔 / 会计 / 第一章 总论')).toBeNull();
+    expect(screen.getByText('注册会计师 / 东奥 / 会计 / 第一章 总论')).toBeInTheDocument();
+    expect(screen.queryByText('注册会计师 / 斯尔 / 会计 / 第一章 总论')).toBeNull();
     fireEvent.keyDown(inputs[0], { key: 'Enter' });
     await waitFor(() =>
-      expect(callMock).toHaveBeenCalledWith('create_chapter_entry', { platformId: 'p2', subjectId: 's1', title: '第一章 总论' }),
+      expect(callMock).toHaveBeenCalledWith('create_chapter_entry', { platformId: 'p2', subjectId: 's4', title: '第一章 总论' }),
     );
-    // 表单关闭，且只调用了一次
     await waitFor(() => expect(screen.queryByLabelText('新章节名称')).toBeNull());
     expect(callMock.mock.calls.filter(([n]) => n === 'create_chapter_entry')).toHaveLength(1);
   });
 
-  it('后端校验错误通过 toast 提示（新建平台）', async () => {
+  it('学科可新增：＋ 学科 → 输入名称 → 保存调用 create_discipline', async () => {
+    callMock.mockReset();
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    await userEvent.click(screen.getByRole('button', { name: '＋ 学科' }));
+    const input = await screen.findByLabelText('新学科名称');
+    await userEvent.type(input, '税务师');
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('create_discipline', { name: '税务师' }));
+    expect(value.reloadTree).toHaveBeenCalled();
+    expect(value.toast).toHaveBeenCalledWith('学科已创建', 'success');
+  });
+
+  it('在指定学科下新建平台：预览 学科 / 平台，提交带正确的 disciplineId', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async () => null as never);
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    await userEvent.click(await screen.findByRole('button', { name: '在 注册会计师 下新建平台' }));
+    const input = await screen.findByLabelText('新平台名称');
+    expect(screen.getByRole('button', { name: '建' })).toBeDisabled();
+    await userEvent.type(input, '正保');
+    expect(screen.getByText('注册会计师 / 正保')).toBeInTheDocument();
+    await userEvent.type(input, '{Enter}');
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('create_platform', { disciplineId: 'd1', name: '正保' }));
+    expect(value.toast).toHaveBeenCalledWith('平台已创建', 'success');
+  });
+
+  it('在指定平台下新建科目：提交带正确的 platformId，不同平台互不影响', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async () => null as never);
+    const value = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, value);
+    await userEvent.click(await screen.findByRole('button', { name: '在 斯尔 下新建科目' }));
+    const input = await screen.findByLabelText('新科目名称');
+    await userEvent.type(input, '公司战略');
+    expect(screen.getByText('注册会计师 / 斯尔 / 公司战略')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '建' }));
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('create_subject', { platformId: 'p1', name: '公司战略' }));
+    expect(value.toast).toHaveBeenCalledWith('科目已创建', 'success');
+  });
+
+  it('学科 / 平台 / 科目行内删除都带确认并调用对应命令', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async () => null as never);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    const v1 = makeAppValue(sampleTree());
+    const r1 = renderWithApp(<CatalogPage />, v1);
+    await userEvent.click((await screen.findAllByTitle('删除科目'))[0]);
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_subject', { id: 's1' }));
+    r1.unmount();
+
+    const v2 = makeAppValue(sampleTree());
+    const r2 = renderWithApp(<CatalogPage />, v2);
+    await userEvent.click((await screen.findAllByTitle('删除平台'))[0]);
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_platform', { id: 'p1' }));
+    r2.unmount();
+
+    const v3 = makeAppValue(sampleTree());
+    renderWithApp(<CatalogPage />, v3);
+    await userEvent.click(screen.getAllByTitle('删除学科')[1]);
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_discipline', { id: 'd2' }));
+    expect(confirmSpy).toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it('后端校验错误通过 toast 提示（新建学科重名）', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
-      if (name === 'create_platform') throw new ApiError({ code: 'conflict', userMessage: '平台名称已存在', retryable: false });
+      if (name === 'create_discipline') throw new ApiError({ code: 'conflict', userMessage: '学科名称已存在', retryable: false });
       return null as never;
     });
     const value = makeAppValue(sampleTree());
     renderWithApp(<CatalogPage />, value);
-    await userEvent.click(screen.getByRole('button', { name: '＋ 平台' }));
-    const input = await screen.findByLabelText('新名称');
-    await userEvent.type(input, '斯尔');
+    await userEvent.click(screen.getByRole('button', { name: '＋ 学科' }));
+    const input = await screen.findByLabelText('新学科名称');
+    await userEvent.type(input, '注册会计师');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(value.toast).toHaveBeenCalledWith('平台名称已存在', 'error'));
+    await waitFor(() => expect(value.toast).toHaveBeenCalledWith('学科名称已存在', 'error'));
   });
 });

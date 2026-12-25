@@ -9,8 +9,28 @@ pub fn get_catalogue_tree(state: Ctx<'_>) -> AppResult<CatalogueTree> {
 }
 
 #[tauri::command]
-pub fn create_platform(state: Ctx<'_>, name: String) -> AppResult<PlatformDto> {
-    state.with_db(|conn| catalog_repo::create_platform(conn, &name))
+pub fn create_discipline(state: Ctx<'_>, name: String) -> AppResult<DisciplineDto> {
+    state.with_db(|conn| catalog_repo::create_discipline(conn, &name))
+}
+
+#[tauri::command]
+pub fn rename_discipline(state: Ctx<'_>, id: String, name: String) -> AppResult<DisciplineDto> {
+    state.with_db(|conn| catalog_repo::rename_discipline(conn, &id, &name))
+}
+
+#[tauri::command]
+pub fn delete_discipline(state: Ctx<'_>, id: String) -> AppResult<()> {
+    state.with_db(|conn| catalog_repo::delete_discipline(conn, &id))
+}
+
+#[tauri::command]
+pub fn reorder_disciplines(state: Ctx<'_>, ids: Vec<String>) -> AppResult<()> {
+    state.with_db(|conn| catalog_repo::reorder_disciplines(conn, &ids))
+}
+
+#[tauri::command]
+pub fn create_platform(state: Ctx<'_>, discipline_id: String, name: String) -> AppResult<PlatformDto> {
+    state.with_db(|conn| catalog_repo::create_platform(conn, &discipline_id, &name))
 }
 
 #[tauri::command]
@@ -29,8 +49,8 @@ pub fn reorder_platforms(state: Ctx<'_>, ids: Vec<String>) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn create_subject(state: Ctx<'_>, name: String) -> AppResult<SubjectDto> {
-    state.with_db(|conn| catalog_repo::create_subject(conn, &name))
+pub fn create_subject(state: Ctx<'_>, platform_id: String, name: String) -> AppResult<SubjectDto> {
+    state.with_db(|conn| catalog_repo::create_subject(conn, &platform_id, &name))
 }
 
 #[tauri::command]
@@ -68,7 +88,7 @@ pub fn delete_material(state: Ctx<'_>, id: String) -> AppResult<()> {
     state.with_db(|conn| catalog_repo::delete_material(conn, &id))
 }
 
-/// 在科目下直接新建章节（目录按 平台 → 科目 → 章节 展示，资料层由程序内部维护）
+/// 在科目下直接新建章节（目录按 学科 → 平台 → 科目 → 章节 展示，资料层由程序内部维护）
 #[tauri::command]
 pub fn create_chapter_entry(state: Ctx<'_>, platform_id: String, subject_id: String, title: String) -> AppResult<ChapterDto> {
     state.with_db(|conn| catalog_repo::create_chapter_entry(conn, &platform_id, &subject_id, &title))

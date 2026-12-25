@@ -649,8 +649,27 @@ def backup_db(conn: sqlite3.Connection, data_root: Path) -> Path:
     return backup_path
 
 
+def resolve_platform(conn: sqlite3.Connection, platform: str, discipline: str | None = None):
+    """按 学科+平台 定位（平台现在归属学科；同名平台可能存在于多个学科）。"""
+    sql = ("SELECT p.id, p.name, d.id discipline_id, d.name discipline_name "
+           "FROM platforms p JOIN disciplines d ON d.id = p.discipline_id WHERE p.name=?")
+    args = [platform]
+    if discipline:
+        sql += " AND d.name=?"
+        args.append(discipline)
+    rows = list(conn.execute(sql, args))
+    if not rows:
+        where = f"学科「{discipline}」下的" if discipline else ""
+        raise SystemExit(f"找不到{where}平台「{platform}」，请先在应用里创建（学科 → 平台）")
+    if len(rows) > 1:
+        names = '、'.join(r['discipline_name'] for r in rows)
+        raise SystemExit(f"存在多个学科下的同名平台「{platform}」（{names}）；请用 --discipline 指定学科")
+    return rows[0]
+
+
 def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
-               question_pdf: Path, answer_pdf: Path, ensure_material: bool, ensure_sources: bool, backup: bool = True):
+               question_pdf: Path, answer_pdf: Path, ensure_material: bool, ensure_sources: bool,
+               backup: bool = True, discipline: str | None = None):
     data_root = db_path.parent
     conn = sqlite3.connect(str(db_path), timeout=10.0)
     conn.row_factory = sqlite3.Row
@@ -660,10 +679,19 @@ def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
     backup_path = backup_db(conn, data_root) if backup else None
     try:
         conn.execute('BEGIN IMMEDIATE')
-        p_row = conn.execute("SELECT id FROM platforms WHERE name=?", (platform,)).fetchone()
-        s_row = conn.execute("SELECT id FROM subjects WHERE name=?", (subject,)).fetchone()
-        if not p_row or not s_row:
-            raise SystemExit(f"找不到平台「{platform}」或科目「{subject}」，请先在应用里创建")
+        p_row = resolve_platform(conn, platform, discipline)
+        s_row = conn.execute("SELECT id, name FROM subjects WHERE platform_id=? AND name=?", (p_row['id'], subject)).fetchone()
+        if not s_row:
+            if not ensure_material:
+                raise SystemExit(f"找不到平台「{platform}」下的科目「{subject}」，请先在应用里创建；或加 --ensure-material 自动新建科目")
+            s_sort = conn.execute("SELECT COALESCE(MAX(sort_index), -1) + 1 FROM subjects WHERE platform_id=?", (p_row['id'],)).fetchone()[0]
+            sid = str(uuid.uuid4())
+            s_now = now_utc()
+            conn.execute(
+                "INSERT INTO subjects(id, platform_id, name, sort_index, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                (sid, p_row['id'], subject, s_sort, s_now, s_now),
+            )
+            s_row = {'id': sid, 'name': subject}
         m_row = conn.execute(
             "SELECT id, name FROM materials m WHERE m.platform_id=? AND m.subject_id=? AND m.name=? LIMIT 1",
             (p_row['id'], s_row['id'], material),
@@ -715,6 +743,7 @@ def apply_book(db_path: Path, book, platform: str, subject: str, material: str,
         except sqlite3.Error:
             pass
         return {
+            'discipline': p_row['discipline_name'], 'platform': p_row['name'], 'subject': s_row['name'],
             'material_id': material_id, 'question_source': q_src_id, 'answer_source': a_src_id,
             'q_source_path': q_rel, 'a_source_path': a_rel,
             'old_chapters': old_chapters, 'chapters': len(book), 'questions': total_q,
@@ -732,13 +761,71 @@ def chapter_num_from_title(title: str):
     return cn_to_int(m.group(1)) if m else None
 
 
+def import_whole_book_from_inbox(conn: sqlite3.Connection, data_root: Path, row, upload_id: str, q_path: Path, a_path: Path) -> dict:
+    """整本上传到占位章节时：按整书解析到该平台/科目（内部资料「<科目>练习」），移除占位空章节与收件箱记录。
+    调用方负责事务；调用前已确认该科目下没有任何题目（不会覆盖已有数据）。"""
+    book = extract_book(q_path, a_path)
+    material_name = f"{row['subject_name']}练习"
+    now = now_utc()
+    m_row = conn.execute(
+        "SELECT id FROM materials WHERE platform_id=? AND subject_id=? AND name=? LIMIT 1",
+        (row['platform_id'], row['subject_id'], material_name),
+    ).fetchone()
+    if m_row:
+        material_id = m_row['id']
+    else:
+        m_sort = conn.execute(
+            "SELECT COALESCE(MAX(sort_index), -1) + 1 FROM materials WHERE platform_id=? AND subject_id=?",
+            (row['platform_id'], row['subject_id']),
+        ).fetchone()[0]
+        material_id = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO materials(id, platform_id, subject_id, name, sort_index, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+            (material_id, row['platform_id'], row['subject_id'], material_name, m_sort, now, now),
+        )
+    q_src_id, q_rel, _ = ensure_source(conn, data_root, material_id, 'question', q_path, reuse_existing=False)
+    a_src_id, a_rel, _ = ensure_source(conn, data_root, material_id, 'answer', a_path, reuse_existing=False)
+
+    placeholder_mid = row['material_id']
+    placeholder_title = row['chapter_title']
+    conn.execute("DELETE FROM inbox_uploads WHERE id=?", (upload_id,))
+    if placeholder_mid != material_id:
+        # 占位章节所在容器没有任何题目（调用前已校验），连同章节一并清理
+        conn.execute("DELETE FROM materials WHERE id=?", (placeholder_mid,))
+    conn.execute("DELETE FROM chapters WHERE material_id=?", (material_id,))
+
+    total_q = 0
+    for ch_idx, ch in enumerate(book):
+        ch_id = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO chapters(id, material_id, title, page_start, page_end, sort_index, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (ch_id, material_id, ch['title'], ch['page_start'], ch['page_end'], ch_idx, now, now),
+        )
+        total_q += insert_chapter_questions(conn, ch_id, q_src_id, a_src_id, ch['questions'], now)
+    conn.execute("UPDATE materials SET updated_at=? WHERE id=?", (now, material_id))
+    kinds = {k: sum(1 for c in book for q in c['questions'] if q['kind'] == k) for k in KIND_LABELS}
+    return {
+        'upload_id': upload_id, 'mode': 'whole_book',
+        'discipline': row['discipline_name'], 'platform': row['platform_name'], 'subject': row['subject_name'],
+        'material': material_name, 'material_id': material_id,
+        'removed_placeholder': placeholder_title if placeholder_mid != material_id else None,
+        'chapters': len(book), 'questions': total_q,
+        'kinds': {k: v for k, v in kinds.items() if v},
+        'question_source': q_rel, 'answer_source': a_rel,
+    }
+
+
 def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: str) -> dict:
-    """解析一条上传收件箱记录，把题目写入上传时选择的章节，并把记录标为 done。"""
+    """解析一条上传收件箱记录：
+    - 目标章节标题含「第X章」或 PDF 只有一章 → 替换该章题目（单章模式）；
+    - 目标章节是占位名（没有第X章）且 PDF 含多章且该科目下还没有题目 → 整书入库该平台/科目（整本模式）。"""
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT i.*, c.title chapter_title, c.material_id, c.sort_index, m.name material_name, p.name platform_name, s.name subject_name "
+        "SELECT i.*, c.title chapter_title, c.material_id, c.sort_index, m.name material_name, m.platform_id, m.subject_id, "
+        "p.name platform_name, s.name subject_name, d.name discipline_name "
         "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
-        "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id WHERE i.id=?",
+        "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id "
+        "LEFT JOIN disciplines d ON d.id=p.discipline_id WHERE i.id=?",
         (upload_id,),
     ).fetchone()
     if not row:
@@ -759,6 +846,20 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
         a_doc = fitz.open(str(a_path))
     except Exception as e:
         raise ValueError(f"无法打开上传的 PDF：{e}")
+    q_chapters = find_q_chapters(q_doc)
+    if target_num is None and len(q_chapters) > 1:
+        # 整本上传到占位章节：仅当目标科目下还没有任何题目时才自动按整书入库（防止误覆盖已有题库）
+        existing_q = conn.execute(
+            "SELECT COUNT(*) FROM questions q JOIN chapters c ON c.id=q.chapter_id JOIN materials m ON m.id=c.material_id "
+            "WHERE m.platform_id=? AND m.subject_id=? AND q.deleted_at IS NULL",
+            (row['platform_id'], row['subject_id']),
+        ).fetchone()[0]
+        if existing_q == 0:
+            return import_whole_book_from_inbox(conn, data_root, row, upload_id, q_path, a_path)
+        raise ValueError(
+            f"上传的 PDF 含 {len(q_chapters)} 章，但目标章节「{row['chapter_title']}」标题里没有「第X章」，且该科目下已有 {existing_q} 道题；"
+            "请把目标章节改名为「第X章 …」后重新上传（只替换该章），或分章上传。未改动任何题目。"
+        )
     ch = extract_single_chapter(q_doc, a_doc, target_num, row['chapter_title'])
     q_src_id, q_rel, _ = ensure_source(conn, data_root, row['material_id'], 'question', q_path, reuse_existing=False)
     a_src_id, a_rel, _ = ensure_source(conn, data_root, row['material_id'], 'answer', a_path, reuse_existing=False)
@@ -785,8 +886,9 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
         (now, now, upload_id),
     )
     return {
-        'upload_id': upload_id, 'chapter_id': row['chapter_id'], 'chapter_title': row['chapter_title'],
-        'platform': row['platform_name'], 'subject': row['subject_name'],
+        'upload_id': upload_id, 'mode': 'single_chapter',
+        'chapter_id': row['chapter_id'], 'chapter_title': row['chapter_title'],
+        'discipline': row['discipline_name'], 'platform': row['platform_name'], 'subject': row['subject_name'],
         'replaced_questions': old_q, 'questions': total,
         'kinds': {k: sum(1 for q in questions if q['kind'] == k) for k in KIND_LABELS if any(q['kind'] == k for q in questions)},
         'question_source': q_rel, 'answer_source': a_rel,
@@ -796,10 +898,11 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
 def list_inbox(db_path: Path, only_pending: bool = True):
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    sql = ("SELECT i.id, i.status, i.chapter_id, c.title chapter_title, p.name platform_name, s.name subject_name, m.name material_name, "
+    sql = ("SELECT i.id, i.status, i.chapter_id, c.title chapter_title, d.name discipline_name, p.name platform_name, s.name subject_name, m.name material_name, "
            "i.question_file_name, i.answer_file_name, i.question_stored_path, i.answer_stored_path, i.question_byte_size, i.answer_byte_size, i.created_at, i.processed_at "
            "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
-           "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id")
+           "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id "
+           "LEFT JOIN disciplines d ON d.id=p.discipline_id")
     if only_pending:
         sql += " WHERE i.status='pending'"
     sql += " ORDER BY i.created_at, i.rowid"
@@ -816,10 +919,11 @@ def list_inbox(db_path: Path, only_pending: bool = True):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='斯尔《只做好题》PDF → 本地题库直导（含计算分析题/综合题与上传收件箱）')
+    ap = argparse.ArgumentParser(description='斯尔《只做好题》PDF → 本地题库直导（含主观题；收件箱自动识别整本/单章上传；目录为 学科→平台→科目→章节）')
     ap.add_argument('--question-pdf')
     ap.add_argument('--answer-pdf')
     ap.add_argument('--db', default=None, help='默认自动读取应用数据目录（root.json 或 LOCALAPPDATA）')
+    ap.add_argument('--discipline', default=None, help='学科名称（如 注册会计师）；同名平台存在于多个学科时必须指定')
     ap.add_argument('--platform', default='斯尔')
     ap.add_argument('--subject', default='会计')
     ap.add_argument('--material')
@@ -854,15 +958,16 @@ def main():
                 conn = sqlite3.connect(str(db_path))
                 conn.row_factory = sqlite3.Row
                 row = conn.execute(
-                    "SELECT i.*, c.title chapter_title, m.name material_name, p.name platform_name, s.name subject_name "
+                    "SELECT i.*, c.title chapter_title, m.name material_name, d.name discipline_name, p.name platform_name, s.name subject_name "
                     "FROM inbox_uploads i JOIN chapters c ON c.id=i.chapter_id JOIN materials m ON m.id=c.material_id "
-                    "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id WHERE i.id=?", (uid,)
+                    "JOIN platforms p ON p.id=m.platform_id JOIN subjects s ON s.id=m.subject_id "
+                    "LEFT JOIN disciplines d ON d.id=p.discipline_id WHERE i.id=?", (uid,)
                 ).fetchone()
                 conn.close()
                 if not row:
                     print(f"[{uid}] 找不到记录")
                     continue
-                print(f"[dry-run] {uid} → {row['platform_name']} / {row['subject_name']} / {row['chapter_title']}  题目={row['question_file_name']}  答案={row['answer_file_name'] or '(无)'}")
+                print(f"[dry-run] {uid} → {row['discipline_name'] or '-'} / {row['platform_name']} / {row['subject_name']} / {row['chapter_title']}  题目={row['question_file_name']}  答案={row['answer_file_name'] or '(无)'}")
             print("dry-run：未写入数据库。确认无误后加 --apply 执行解析入库。")
             return
         data_root = db_path.parent
@@ -922,7 +1027,7 @@ def main():
     if not db_path.exists():
         raise SystemExit(f"数据库不存在：{db_path}")
     res = apply_book(db_path, book, args.platform, args.subject, args.material, q_pdf, a_pdf,
-                     args.ensure_material, args.ensure_sources, backup=not args.no_backup)
+                     args.ensure_material, args.ensure_sources, backup=not args.no_backup, discipline=args.discipline)
     print("写入完成：", json.dumps(res, ensure_ascii=False, indent=2))
 
 

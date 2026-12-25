@@ -306,7 +306,7 @@ export default function SettingsPage() {
         <div className="small muted">
           <div>综合刷题助手 v{info.appVersion} · {info.platform}</div>
           <div className="mt-8">纯本地单机：无账号、无云同步、无遥测、无自动更新；全部功能离线可用。</div>
-          <div className="mt-8">多考试通用：不限于注会，任何考试都可以在「题库」页用「＋平台」「＋科目」建立自己的分类（例如 粉笔 → 行测 → 言语理解）。</div>
+          <div className="mt-8">多考试通用：目录为 学科 → 平台 → 科目 → 章节。点「＋ 学科」建考试（如 注册会计师 / 中级会计职称 / 税务师），再在学科下建平台、平台下建科目、科目下建章节——每个平台拥有自己独立的科目列表（例如 粉笔 → 行测 → 言语理解）。</div>
           <div className="mt-8">原 PDF 与上传的题目/答案 PDF 只保存在本机数据目录；题目由助手解析入库，不经过在线模型。</div>
         </div>
       </div>

@@ -8,7 +8,7 @@ import StatsPage from '../features/practice/StatsPage';
 import SettingsPage from '../features/settings/SettingsPage';
 
 const NAV_ITEMS: { key: ViewKey; label: string; hint: string }[] = [
-  { key: 'catalog', label: '题库', hint: '平台 / 科目 / 章节' },
+  { key: 'catalog', label: '题库', hint: '学科 / 平台 / 科目 / 章节' },
   { key: 'editor', label: '改题', hint: '选题改答案与解析' },
   { key: 'practice', label: '刷题', hint: '答题卡 / 错题 / 标记' },
   { key: 'stats', label: '统计', hint: '正确率与错题分布' },

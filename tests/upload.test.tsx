@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { call } from '../src/shared/api';
-import type { InboxUploadDto } from '../src/shared/contracts/domain';
+import type { CatalogueTree, InboxUploadDto } from '../src/shared/contracts/domain';
 import { makeAppValue, renderWithApp, sampleTree } from './helpers';
 
 vi.mock('../src/shared/api', async (importOriginal) => {
@@ -64,6 +64,7 @@ describe('UploadPanel（题库页上传对话框）', () => {
     // 标题与章节信息（不显示内部资料名）
     expect(screen.getAllByText('第一章 会计概述').length).toBeGreaterThan(0);
     expect(screen.getByText(/已有 3 题（已确认 2）/)).toBeInTheDocument();
+    expect(screen.getByLabelText('目标科目')).toHaveValue('s1');
     expect(screen.getByLabelText('目标章节')).toHaveValue('ch1');
 
     const uploadBtn = screen.getByRole('button', { name: '上传到收件箱' });
@@ -76,7 +77,7 @@ describe('UploadPanel（题库页上传对话框）', () => {
     await userEvent.click(screen.getByRole('button', { name: '选择答案的 PDF' }));
     expect(screen.getByText('答案册.pdf')).toBeInTheDocument();
     expect(uploadBtn).toBeEnabled();
-    expect(screen.getByText(/将上传到：斯尔 \/ 会计 \/ 第一章 会计概述/)).toBeInTheDocument();
+    expect(screen.getByText(/将上传到：注册会计师 \/ 斯尔 \/ 会计 \/ 第一章 会计概述/)).toBeInTheDocument();
 
     await userEvent.click(uploadBtn);
     await waitFor(() =>
@@ -117,5 +118,79 @@ describe('UploadPanel（题库页上传对话框）', () => {
     expect(uploadBtn).toBeDisabled();
     await userEvent.click(uploadBtn);
     expect(callMock).not.toHaveBeenCalledWith('submit_inbox_upload', expect.anything());
+  });
+
+  it('目标科目 → 目标章节 两级选择：切换科目自动落到该科目第一章，章节下拉只列该科目的章节', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async () => [] as never);
+    const tree: CatalogueTree = sampleTree();
+    // 给斯尔/税法(s3) 加一个章节，给斯尔/会计(s1) 再加一个章节，验证两级联动
+    const p1 = tree.disciplines[0].platforms[0];
+    const acc = p1.subjects.find((s) => s.id === 's1')!;
+    acc.materials[0].chapters.push({
+      id: 'ch1b',
+      materialId: 'm1',
+      title: '第二章 存货',
+      pageStart: 4,
+      pageEnd: 4,
+      sortIndex: 1,
+      questionCount: 5,
+      confirmedCount: 5,
+      pendingCount: 0,
+      flaggedCount: 0,
+      jobCount: 0,
+    });
+    const tax = p1.subjects.find((s) => s.id === 's3')!;
+    tax.materials = [
+      {
+        id: 'm3',
+        platformId: 'p1',
+        subjectId: 's3',
+        name: '税法练习',
+        sortIndex: 0,
+        createdAt: '2026-12-20T00:00:00.000Z',
+        updatedAt: '2026-12-20T00:00:00.000Z',
+        sources: [],
+        chapters: [
+          {
+            id: 'ch9',
+            materialId: 'm3',
+            title: '第一章 税法总论',
+            pageStart: 1,
+            pageEnd: 10,
+            sortIndex: 0,
+            questionCount: 40,
+            confirmedCount: 40,
+            pendingCount: 0,
+            flaggedCount: 0,
+            jobCount: 0,
+          },
+        ],
+      },
+    ];
+    const value = makeAppValue(tree, { chapterId: 'ch1', materialId: 'm1' });
+    renderWithApp(<UploadPanel />, value);
+
+    const subjectSelect = screen.getByLabelText('目标科目');
+    const chapterSelect = screen.getByLabelText('目标章节');
+    expect(subjectSelect).toHaveValue('s1');
+    expect(chapterSelect).toHaveValue('ch1');
+    // 科目下拉按 学科 / 平台 / 科目 标注，只列有章节的科目
+    expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 会计（2 章）' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 税法（1 章）' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /东奥 \/ 会计/ })).toBeNull();
+    // 章节下拉只列当前科目的章节
+    expect(within(chapterSelect).getByRole('option', { name: '第一章 会计概述（3 题）' })).toBeInTheDocument();
+    expect(within(chapterSelect).getByRole('option', { name: '第二章 存货（5 题）' })).toBeInTheDocument();
+    expect(within(chapterSelect).queryByRole('option', { name: /税法总论/ })).toBeNull();
+
+    // 切换章节：选中第二章（仍在同一资料容器 m1 下，无需重复设置 materialId）
+    await userEvent.selectOptions(chapterSelect, 'ch1b');
+    expect(value.setChapterId).toHaveBeenCalledWith('ch1b');
+    expect(value.setMaterialId).not.toHaveBeenCalled();
+    // 切换科目到 税法：自动选中它自己的第一章（material 也随之切换）
+    await userEvent.selectOptions(subjectSelect, 's3');
+    expect(value.setChapterId).toHaveBeenLastCalledWith('ch9');
+    expect(value.setMaterialId).toHaveBeenLastCalledWith('m3');
   });
 });

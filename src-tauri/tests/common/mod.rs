@@ -50,7 +50,7 @@ pub fn reopen_with_mock(root: &Path, mock: Arc<MockProvider>) -> Arc<AppCtx> {
 pub fn make_material(ctx: &AppCtx, name: &str) -> String {
     ctx.with_db(|conn| {
         let p = catalog_repo::list_platforms(conn)?.into_iter().next().unwrap();
-        let s = catalog_repo::list_subjects(conn)?.into_iter().next().unwrap();
+        let s = catalog_repo::list_subjects(conn)?.into_iter().find(|x| x.platform_id == p.id).unwrap();
         catalog_repo::create_material(conn, &p.id, &s.id, name).map(|m| m.id)
     })
     .unwrap()

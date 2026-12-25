@@ -30,8 +30,17 @@ impl DocumentType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct DisciplineDto {
+    pub id: String,
+    pub name: String,
+    pub sort_index: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct PlatformDto {
     pub id: String,
+    pub discipline_id: String,
     pub name: String,
     pub sort_index: i64,
 }
@@ -40,6 +49,7 @@ pub struct PlatformDto {
 #[serde(rename_all = "camelCase")]
 pub struct SubjectDto {
     pub id: String,
+    pub platform_id: String,
     pub name: String,
     pub sort_index: i64,
 }
@@ -164,10 +174,20 @@ pub struct PlatformNode {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct CatalogueTree {
+pub struct DisciplineNode {
+    #[serde(flatten)]
+    pub discipline: DisciplineDto,
     pub platforms: Vec<PlatformNode>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogueTree {
+    pub disciplines: Vec<DisciplineNode>,
+}
+
+/// 预置学科（旧数据迁移也归入该学科）
+pub const DEFAULT_DISCIPLINE: &str = "注册会计师";
 /// 预置平台（按需求文档）
 pub const DEFAULT_PLATFORMS: [&str; 6] = ["斯尔", "东奥", "正保（中华）", "高顿", "之了", "其他"];
 /// 预置专业阶段六科

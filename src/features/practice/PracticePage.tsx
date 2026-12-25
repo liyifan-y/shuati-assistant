@@ -68,12 +68,18 @@ export default function PracticePage() {
   const chapterOptions = useMemo(() => {
     if (!tree) return [];
     const out: { id: string; label: string; questionCount: number }[] = [];
-    for (const p of tree.platforms) {
-      for (const s of p.subjects) {
-        for (const m of s.materials) {
-          for (const c of m.chapters) {
-            if (c.questionCount > 0) {
-              out.push({ id: c.id, label: `${p.name} / ${s.name} / ${c.title}（${c.questionCount} 题）`, questionCount: c.questionCount });
+    for (const d of tree.disciplines) {
+      for (const p of d.platforms) {
+        for (const s of p.subjects) {
+          for (const m of s.materials) {
+            for (const c of m.chapters) {
+              if (c.questionCount > 0) {
+                out.push({
+                  id: c.id,
+                  label: `${d.name} / ${p.name} / ${s.name} / ${c.title}（${c.questionCount} 题）`,
+                  questionCount: c.questionCount,
+                });
+              }
             }
           }
         }

@@ -4,12 +4,13 @@ use chrono::Duration;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-use crate::domain::{new_id, now_utc, DEFAULT_PLATFORMS, DEFAULT_SUBJECTS};
+use crate::domain::{new_id, now_utc, DEFAULT_DISCIPLINE, DEFAULT_PLATFORMS, DEFAULT_SUBJECTS};
 use crate::error::{AppError, AppResult};
 
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_subjective_inbox.sql")),
+    (3, include_str!("../migrations/0003_discipline_hierarchy.sql")),
 ];
 
 /// 当前代码支持的最高 schema 版本
@@ -110,25 +111,40 @@ pub fn run_migrations(conn: &mut Connection, migrations: &[(i64, &str)]) -> AppR
     Ok(())
 }
 
-/// 预置平台与科目：仅在表为空时写入，之后完全由用户增删改排序。
+/// 预置学科 / 平台 / 科目：仅在目录完全为空（全新库）时写入，之后完全由用户增删改排序。
+/// 每个平台拥有一份独立的科目列表（科目归属于平台，不再全局共用）。
 pub fn seed_defaults(conn: &Connection) -> AppResult<()> {
     let now = now_utc();
     let pcount: i64 = conn.query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0))?;
-    if pcount == 0 {
-        for (i, name) in DEFAULT_PLATFORMS.iter().enumerate() {
-            conn.execute(
-                "INSERT INTO platforms(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![new_id(), name, i as i64, now],
-            )?;
-        }
-    }
     let scount: i64 = conn.query_row("SELECT COUNT(*) FROM subjects", [], |r| r.get(0))?;
-    if scount == 0 {
-        for (i, name) in DEFAULT_SUBJECTS.iter().enumerate() {
+    if pcount == 0 && scount == 0 {
+        // 迁移 v3 会为数据库写入默认学科行；全新库直接复用它，缺失时再补建
+        let existing: Option<String> = conn
+            .query_row("SELECT id FROM disciplines WHERE name = ?1", params![DEFAULT_DISCIPLINE], |r| r.get(0))
+            .optional()?;
+        let did = match existing {
+            Some(id) => id,
+            None => {
+                let id = new_id();
+                conn.execute(
+                    "INSERT INTO disciplines(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, 0, ?3, ?3)",
+                    params![id, DEFAULT_DISCIPLINE, now],
+                )?;
+                id
+            }
+        };
+        for (i, name) in DEFAULT_PLATFORMS.iter().enumerate() {
+            let pid = new_id();
             conn.execute(
-                "INSERT INTO subjects(id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![new_id(), name, i as i64, now],
+                "INSERT INTO platforms(id, discipline_id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![pid, did, name, i as i64, now],
             )?;
+            for (j, sname) in DEFAULT_SUBJECTS.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO subjects(id, platform_id, name, sort_index, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                    params![new_id(), pid, sname, j as i64, now],
+                )?;
+            }
         }
     }
     Ok(())
@@ -187,17 +203,22 @@ mod tests {
             params![now],
         )
         .unwrap();
-        // 假设 v2 增加一个设置项表
-        let v2 = &[(2i64, "CREATE TABLE future_table(id TEXT PRIMARY KEY);")];
-        let all: Vec<(i64, &str)> = MIGRATIONS.iter().cloned().chain(v2.iter().cloned()).collect();
-        run_migrations(&mut conn, &all).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 2);
-        let name: String = conn.query_row("SELECT name FROM platforms WHERE id='p1'", [], |r| r.get(0)).unwrap();
+        // 直接升级到最新版本：旧平台保留并归入默认学科
+        run_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), latest_schema_version());
+        let (name, discipline_id): (String, Option<String>) = conn
+            .query_row("SELECT name, discipline_id FROM platforms WHERE id='p1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
         assert_eq!(name, "自定义平台");
-        // 旧库升级后不应重新种入默认平台
+        let dname: String = conn
+            .query_row("SELECT name FROM disciplines WHERE id = ?1", params![discipline_id.unwrap()], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dname, DEFAULT_DISCIPLINE);
+        // 旧库升级后不应重新种入默认平台/科目
         seed_defaults(&conn).unwrap();
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0)).unwrap();
-        assert_eq!(count, 1);
+        let subjects: i64 = conn.query_row("SELECT COUNT(*) FROM subjects", [], |r| r.get(0)).unwrap();
+        assert_eq!((count, subjects), (1, 0));
     }
 
     #[test]
@@ -244,7 +265,7 @@ mod tests {
         .unwrap();
 
         run_migrations(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 2);
+        assert_eq!(schema_version(&conn).unwrap(), latest_schema_version());
         // 题目、选项、来源、作答全部保留
         let qn: i64 = conn.query_row("SELECT COUNT(*) FROM questions WHERE id='q1'", [], |r| r.get(0)).unwrap();
         let on: i64 = conn.query_row("SELECT COUNT(*) FROM question_options WHERE question_id='q1'", [], |r| r.get(0)).unwrap();
@@ -278,15 +299,96 @@ mod tests {
             .is_err());
         let inbox: i64 = conn.query_row("SELECT COUNT(*) FROM inbox_uploads", [], |r| r.get(0)).unwrap();
         assert_eq!(inbox, 0);
+        // v3：旧全局科目按平台复制，资料的 subject_id 指向所属平台的新科目
+        let (owner, sname): (String, String) = conn
+            .query_row(
+                "SELECT su.platform_id, su.name FROM materials m JOIN subjects su ON su.id = m.subject_id WHERE m.id='m1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((owner.as_str(), sname.as_str()), ("p1", "科目"));
+        let global_left: i64 = conn.query_row("SELECT COUNT(*) FROM subjects WHERE platform_id IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(global_left, 0);
     }
 
     #[test]
-    fn seed_creates_six_platforms_and_subjects() {
+    fn upgrade_v2_to_v3_splits_global_subjects_per_platform() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        run_migrations(&mut conn, &MIGRATIONS[..2]).unwrap();
+        let now = now_utc();
+        for (i, name) in ["平台A", "平台B"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO platforms(id,name,sort_index,created_at,updated_at) VALUES (?1,?2,?3,?4,?4)",
+                params![format!("p{i}"), name, i as i64, now],
+            )
+            .unwrap();
+        }
+        for (i, name) in ["会计", "税法"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO subjects(id,name,sort_index,created_at,updated_at) VALUES (?1,?2,?3,?4,?4)",
+                params![format!("s{i}"), name, i as i64, now],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO materials(id,platform_id,subject_id,name,sort_index,created_at,updated_at) VALUES ('m1','p0','s0','会计练习',0,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO materials(id,platform_id,subject_id,name,sort_index,created_at,updated_at) VALUES ('m2','p1','s1','税法练习',0,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        run_migrations(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), latest_schema_version());
+        // 2 个平台 × 2 个科目 = 4 个平台私有科目
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM subjects", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 4);
+        for (mid, pid, expected) in [("m1", "p0", "会计"), ("m2", "p1", "税法")] {
+            let (owner, sname): (String, String) = conn
+                .query_row(
+                    "SELECT su.platform_id, su.name FROM materials m JOIN subjects su ON su.id = m.subject_id WHERE m.id=?1",
+                    params![mid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((owner.as_str(), sname.as_str()), (pid, expected));
+        }
+        // 两个平台各自有一份「会计」，且是不同 id
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM subjects WHERE name='会计' ORDER BY platform_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        // 唯一约束改为平台内唯一：不同平台可以同名，同平台不能重名
+        conn.execute(
+            "INSERT INTO subjects(id,platform_id,name,sort_index,created_at,updated_at) VALUES ('dup','p0','会计',9,?1,?1)",
+            params![now],
+        )
+        .unwrap_err();
+        conn.execute(
+            "INSERT INTO subjects(id,platform_id,name,sort_index,created_at,updated_at) VALUES ('ok','p0','审计',9,?1,?1)",
+            params![now],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn seed_creates_discipline_six_platforms_and_per_platform_subjects() {
         let conn = open_in_memory().unwrap();
+        let d: i64 = conn.query_row("SELECT COUNT(*) FROM disciplines", [], |r| r.get(0)).unwrap();
         let p: i64 = conn.query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0)).unwrap();
         let s: i64 = conn.query_row("SELECT COUNT(*) FROM subjects", [], |r| r.get(0)).unwrap();
+        assert_eq!(d, 1);
         assert_eq!(p, 6);
-        assert_eq!(s, 6);
+        assert_eq!(s, 36);
         let names: Vec<String> = conn
             .prepare("SELECT name FROM platforms ORDER BY sort_index")
             .unwrap()
@@ -295,5 +397,23 @@ mod tests {
             .map(|x| x.unwrap())
             .collect();
         assert_eq!(names, DEFAULT_PLATFORMS.to_vec());
+        let dname: String = conn.query_row("SELECT name FROM disciplines", [], |r| r.get(0)).unwrap();
+        assert_eq!(dname, DEFAULT_DISCIPLINE);
+        // 每个平台各自拥有 6 个科目，且科目 id 互不相同
+        let per_platform: i64 = conn
+            .query_row("SELECT COUNT(*) FROM subjects WHERE platform_id = (SELECT id FROM platforms WHERE name='斯尔')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(per_platform, 6);
+        let distinct_ids: i64 = conn.query_row("SELECT COUNT(DISTINCT id) FROM subjects", [], |r| r.get(0)).unwrap();
+        assert_eq!(distinct_ids, 36);
+        // 平台归属同一默认学科
+        let wrong_owner: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM platforms p JOIN disciplines d ON d.id = p.discipline_id WHERE d.name = ?1",
+                params![DEFAULT_DISCIPLINE],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(wrong_owner, 6);
     }
 }

@@ -135,13 +135,20 @@ export interface QuestionVersionDto {
 // 目录 / 资料
 // ---------------------------------------------------------------------------
 
+export interface DisciplineDto {
+  id: string;
+  name: string;
+  sortIndex: number;
+}
 export interface PlatformDto {
   id: string;
+  disciplineId: string;
   name: string;
   sortIndex: number;
 }
 export interface SubjectDto {
   id: string;
+  platformId: string;
   name: string;
   sortIndex: number;
 }
@@ -218,8 +225,11 @@ export interface SubjectNode extends SubjectDto {
 export interface PlatformNode extends PlatformDto {
   subjects: SubjectNode[];
 }
-export interface CatalogueTree {
+export interface DisciplineNode extends DisciplineDto {
   platforms: PlatformNode[];
+}
+export interface CatalogueTree {
+  disciplines: DisciplineNode[];
 }
 
 // ---------------------------------------------------------------------------

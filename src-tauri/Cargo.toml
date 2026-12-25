@@ -1,6 +1,6 @@
 [package]
 name = "cpa-study"
-version = "0.2.0"
+version = "0.3.0"
 description = "综合刷题助手桌面软件（多考试通用、纯本地离线可用）"
 authors = ["cpa-study"]
 edition = "2021"

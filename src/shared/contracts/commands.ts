@@ -9,6 +9,7 @@ import type {
   CatalogueTree,
   ChapterDto,
   ChapterRangeInput,
+  DisciplineDto,
   GradeResult,
   InboxUploadDto,
   JobSnapshot,
@@ -54,11 +55,15 @@ import type {
 export interface CommandMap {
   // ---- 目录 ----
   get_catalogue_tree: { args: Record<string, never>; result: CatalogueTree };
-  create_platform: { args: { name: string }; result: PlatformDto };
+  create_discipline: { args: { name: string }; result: DisciplineDto };
+  rename_discipline: { args: { id: string; name: string }; result: DisciplineDto };
+  delete_discipline: { args: { id: string }; result: null };
+  reorder_disciplines: { args: { ids: string[] }; result: null };
+  create_platform: { args: { disciplineId: string; name: string }; result: PlatformDto };
   rename_platform: { args: { id: string; name: string }; result: PlatformDto };
   delete_platform: { args: { id: string }; result: null };
   reorder_platforms: { args: { ids: string[] }; result: null };
-  create_subject: { args: { name: string }; result: SubjectDto };
+  create_subject: { args: { platformId: string; name: string }; result: SubjectDto };
   rename_subject: { args: { id: string; name: string }; result: SubjectDto };
   delete_subject: { args: { id: string }; result: null };
   reorder_subjects: { args: { ids: string[] }; result: null };
@@ -175,6 +180,10 @@ export type CommandResult<K extends CommandName> = CommandMap[K]['result'];
 
 export const COMMAND_NAMES: readonly CommandName[] = [
   'get_catalogue_tree',
+  'create_discipline',
+  'rename_discipline',
+  'delete_discipline',
+  'reorder_disciplines',
   'create_platform',
   'rename_platform',
   'delete_platform',

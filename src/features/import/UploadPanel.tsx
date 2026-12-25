@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { allMaterials, useApp } from '../../app/AppContext';
+import { useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { InboxUploadDto } from '../../shared/contracts/domain';
 import { formatDateTime } from '../../shared/format';
@@ -17,6 +17,25 @@ function formatBytes(n: number | null | undefined): string {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
+interface ChapterOption {
+  id: string;
+  materialId: string;
+  title: string;
+  questionCount: number;
+  confirmedCount: number;
+  pageStart: number;
+  pageEnd: number;
+}
+
+interface SubjectOption {
+  id: string;
+  label: string;
+  disciplineName: string;
+  platformName: string;
+  subjectName: string;
+  chapters: ChapterOption[];
+}
+
 export default function UploadPanel() {
   const { tree, chapterId, materialId, setChapterId, setMaterialId, reloadTree, toast, setView } = useApp();
   const [questionPath, setQuestionPath] = useState('');
@@ -28,28 +47,47 @@ export default function UploadPanel() {
   const [busyDelete, setBusyDelete] = useState<string | null>(null);
   const pollRef = useRef<number | null>(null);
 
-  const chapterOptions = useMemo(() => {
-    const out: { id: string; materialId: string; label: string; title: string; platformName: string; subjectName: string; questionCount: number; confirmedCount: number; pageStart: number; pageEnd: number }[] = [];
-    for (const { platformName, subjectName, material } of allMaterials(tree)) {
-      for (const c of material.chapters) {
-        out.push({
-          id: c.id,
-          materialId: c.materialId,
-          label: `${platformName} / ${subjectName} / ${c.title}`,
-          title: c.title,
-          platformName,
-          subjectName,
-          questionCount: c.questionCount,
-          confirmedCount: c.confirmedCount,
-          pageStart: c.pageStart,
-          pageEnd: c.pageEnd,
-        });
+  // 按「学科 / 平台 / 科目」分组出可选科目（只列出已有章节的科目），科目下挂它的章节供第二级选择
+  const subjectOptions = useMemo<SubjectOption[]>(() => {
+    if (!tree) return [];
+    const out: SubjectOption[] = [];
+    for (const d of tree.disciplines) {
+      for (const p of d.platforms) {
+        for (const s of p.subjects) {
+          const chapters: ChapterOption[] = s.materials.flatMap((m) =>
+            m.chapters.map((c) => ({
+              id: c.id,
+              materialId: c.materialId,
+              title: c.title,
+              questionCount: c.questionCount,
+              confirmedCount: c.confirmedCount,
+              pageStart: c.pageStart,
+              pageEnd: c.pageEnd,
+            })),
+          );
+          if (chapters.length === 0) continue;
+          out.push({
+            id: s.id,
+            label: `${d.name} / ${p.name} / ${s.name}`,
+            disciplineName: d.name,
+            platformName: p.name,
+            subjectName: s.name,
+            chapters,
+          });
+        }
       }
     }
     return out;
   }, [tree]);
 
-  const selected = useMemo(() => chapterOptions.find((c) => c.id === chapterId) ?? null, [chapterOptions, chapterId]);
+  const selectedFoo = useMemo(() => {
+    if (!chapterId) return null;
+    for (const subject of subjectOptions) {
+      const chapter = subject.chapters.find((c) => c.id === chapterId);
+      if (chapter) return { subject, chapter };
+    }
+    return null;
+  }, [subjectOptions, chapterId]);
 
   const loadUploads = useCallback(
     async (chapter: string | null, silent = false) => {
@@ -120,9 +158,33 @@ export default function UploadPanel() {
     else setAnswerPath(path);
   };
 
+  /** 第一级：选择科目（学科 / 平台 / 科目），自动落到该科目第一章（或保留当前章节） */
+  const pickSubject = (subjectId: string) => {
+    const so = subjectOptions.find((x) => x.id === subjectId);
+    if (!so) {
+      setChapterId(null);
+      setMaterialId(null);
+      return;
+    }
+    const keep = so.chapters.find((c) => c.id === chapterId) ?? so.chapters[0];
+    setChapterId(keep.id);
+    if (materialId !== keep.materialId) setMaterialId(keep.materialId);
+  };
+
+  /** 第二级：在所选科目下选择章节 */
+  const pickChapter = (chapterIdValue: string) => {
+    const ch = selectedFoo?.subject.chapters.find((c) => c.id === chapterIdValue);
+    if (!ch) {
+      setChapterId(null);
+      return;
+    }
+    setChapterId(ch.id);
+    if (materialId !== ch.materialId) setMaterialId(ch.materialId);
+  };
+
   const submit = async () => {
-    if (!selected) {
-      toast('请先选择要解析到哪个章节', 'error');
+    if (!selectedFoo) {
+      toast('请先选择目标科目与章节', 'error');
       return;
     }
     if (!questionPath.trim()) {
@@ -136,14 +198,14 @@ export default function UploadPanel() {
     setSubmitting(true);
     try {
       const dto = await call('submit_inbox_upload', {
-        chapterId: selected.id,
+        chapterId: selectedFoo.chapter.id,
         questionPath: questionPath.trim(),
         answerPath: answerPath.trim(),
       });
       setJustUploadedId(dto.id);
       setQuestionPath('');
       setAnswerPath('');
-      await loadUploads(selected.id);
+      await loadUploads(selectedFoo.chapter.id);
       toast('已上传到收件箱，等待助手解析入库', 'success');
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -172,15 +234,15 @@ export default function UploadPanel() {
     toast('已刷新', 'info');
   };
 
-  const canSubmit = !!selected && questionPath.trim().length > 0 && answerPath.trim().length > 0 && !submitting;
+  const canSubmit = !!selectedFoo && questionPath.trim().length > 0 && answerPath.trim().length > 0 && !submitting;
 
-  if (chapterOptions.length === 0) {
+  if (subjectOptions.length === 0) {
     return (
       <div className="card">
         <div className="empty">
           <div className="empty-title">还没有章节</div>
-          <div>先在左侧展开平台，把鼠标移到科目上，点右侧「＋章节」新建章节（例如：斯尔 → 会计 → 第一章 总论）。</div>
-          <div className="small muted mt-8">创建章节后，在这里选择该章的题目 PDF 与答案 PDF 上传；告诉助手解析入库后即可刷题。</div>
+          <div>先在左侧按 学科 → 平台 → 科目 → 章节 建好目录：点右上角「＋ 学科」，再在学科行点「＋平台」、平台行点「＋科目」、科目行点「＋章节」。</div>
+          <div className="small muted mt-8">例如：注册会计师 → 斯尔 → 会计 → 第一章 总论。建好章节后，在这里按「科目 → 章节」两级选择并上传题目 PDF 与答案 PDF。</div>
         </div>
       </div>
     );
@@ -191,36 +253,36 @@ export default function UploadPanel() {
       <div className="card">
         <div className="row row-wrap" style={{ alignItems: 'flex-start' }}>
           <div className="grow">
-            {selected ? (
+            {selectedFoo ? (
               <>
                 <div className="small muted">
-                  {selected.platformName} / {selected.subjectName}
+                  {selectedFoo.subject.disciplineName} / {selectedFoo.subject.platformName} / {selectedFoo.subject.subjectName}
                 </div>
                 <div className="page-title" style={{ fontSize: 20, marginTop: 2 }}>
-                  {selected.title}
+                  {selectedFoo.chapter.title}
                 </div>
                 <div className="small muted mt-8">
-                  {selected.questionCount > 0
-                    ? `已有 ${selected.questionCount} 题（已确认 ${selected.confirmedCount}）· 页码 p.${selected.pageStart}–${selected.pageEnd}`
+                  {selectedFoo.chapter.questionCount > 0
+                    ? `已有 ${selectedFoo.chapter.questionCount} 题（已确认 ${selectedFoo.chapter.confirmedCount}）· 页码 p.${selectedFoo.chapter.pageStart}–${selectedFoo.chapter.pageEnd}`
                     : '本章还没有题目：上传题目与答案 PDF 后，告诉助手解析入库。'}
                 </div>
               </>
             ) : (
               <>
                 <div className="page-title" style={{ fontSize: 20 }}>
-                  选择章节并上传 PDF
+                  选择科目与章节并上传 PDF
                 </div>
-                <div className="small muted mt-8">从左侧目录点选一个章节，或在下方「目标章节」中选择。</div>
+                <div className="small muted mt-8">从左侧目录点选一个章节，或在下方依次选择「目标科目」和「目标章节」。</div>
               </>
             )}
           </div>
           <div className="row">
-            {selected && selected.questionCount > 0 && (
+            {selectedFoo && selectedFoo.chapter.questionCount > 0 && (
               <button type="button" className="btn btn-sm" onClick={() => setView('editor')} title="去改题：编辑答案与解析">
                 去改题
               </button>
             )}
-            {selected && selected.questionCount > 0 && (
+            {selectedFoo && selectedFoo.chapter.questionCount > 0 && (
               <button type="button" className="btn btn-sm" onClick={() => setView('practice')} title="去刷这一章">
                 去刷题
               </button>
@@ -238,31 +300,36 @@ export default function UploadPanel() {
           <span className="small muted">文件只复制到本机数据目录，不会上传到网络</span>
         </div>
 
-        <label className="field mb-12">
-          <span className="field-label">目标章节（解析到哪一章）</span>
-          <select
-            className="select"
-            value={selected?.id ?? ''}
-            onChange={(e) => {
-              const opt = chapterOptions.find((c) => c.id === e.target.value);
-              if (opt) {
-                setChapterId(opt.id);
-                if (materialId !== opt.materialId) setMaterialId(opt.materialId);
-              } else {
-                setChapterId(null);
-                setMaterialId(null);
-              }
-            }}
-            aria-label="目标章节"
-          >
-            <option value="">请选择章节…</option>
-            {chapterOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}（{c.questionCount} 题）
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="upload-pick-grid">
+          <label className="field">
+            <span className="field-label">① 目标科目（学科 / 平台 / 科目）</span>
+            <select className="select" value={selectedFoo?.subject.id ?? ''} onChange={(e) => pickSubject(e.target.value)} aria-label="目标科目">
+              <option value="">请选择科目…</option>
+              {subjectOptions.map((so) => (
+                <option key={so.id} value={so.id}>
+                  {so.label}（{so.chapters.length} 章）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">② 目标章节（解析到哪一章）</span>
+            <select
+              className="select"
+              value={selectedFoo?.chapter.id ?? ''}
+              disabled={!selectedFoo}
+              onChange={(e) => pickChapter(e.target.value)}
+              aria-label="目标章节"
+            >
+              <option value="">{selectedFoo ? '请选择章节…' : '请先选择科目'}</option>
+              {selectedFoo?.subject.chapters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}（{c.questionCount} 题）
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
         <div className="upload-file-row">
           <div className="grow">
@@ -303,17 +370,17 @@ export default function UploadPanel() {
             {submitting ? '正在上传…' : '上传到收件箱'}
           </button>
           <span className="small muted">
-            {!selected
-              ? '请先选择目标章节'
+            {!selectedFoo
+              ? '请先选择目标科目与章节'
               : !questionPath || !answerPath
                 ? '选好题目 PDF 和答案 PDF 后即可上传'
-                : `将上传到：${selected.platformName} / ${selected.subjectName} / ${selected.title}`}
+                : `将上传到：${selectedFoo.subject.disciplineName} / ${selectedFoo.subject.platformName} / ${selectedFoo.subject.subjectName} / ${selectedFoo.chapter.title}`}
           </span>
         </div>
 
         <div className="banner banner-info mt-12 upload-hint">
           <div>
-            <strong>怎么入库：</strong>① 选章节 → ② 选题目、答案 PDF → ③ 点「上传到收件箱」 → ④ 对助手说「把收件箱里的资料解析入库」。
+            <strong>怎么入库：</strong>① 选科目 → ② 选章节 → ③ 选题目、答案 PDF → ④ 点「上传到收件箱」 → ⑤ 对助手说「把收件箱里的资料解析入库」。
             <br />
             助手解析完成后，这里的状态会变成「已入库」，左侧题目数自动更新；可以整本上传，也可以一章一个文件，助手会按章节标题里的「第X章」对应。
           </div>
@@ -330,9 +397,9 @@ export default function UploadPanel() {
           <span>本章上传记录</span>
           <span className="small muted">{uploads.length > 0 ? `${uploads.length} 条` : ''}</span>
         </div>
-        {!selected && <div className="small muted">选择章节后查看该章的上传记录。</div>}
-        {selected && loadingUploads && uploads.length === 0 && <div className="small muted">加载中…</div>}
-        {selected && !loadingUploads && uploads.length === 0 && (
+        {!selectedFoo && <div className="small muted">选择科目与章节后查看该章的上传记录。</div>}
+        {selectedFoo && loadingUploads && uploads.length === 0 && <div className="small muted">加载中…</div>}
+        {selectedFoo && !loadingUploads && uploads.length === 0 && (
           <div className="small muted">还没有上传记录。上传题目与答案 PDF 后会显示在这里，等待解析时是「待解析」，入库后是「已入库」。</div>
         )}
         {uploads.map((u) => (

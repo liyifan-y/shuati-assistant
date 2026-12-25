@@ -1,5 +1,13 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { CatalogueTree, ChapterNode, MaterialNode, SourceDocumentDto } from '../shared/contracts/domain';
+import type {
+  CatalogueTree,
+  ChapterNode,
+  DisciplineNode,
+  MaterialNode,
+  PlatformNode,
+  SourceDocumentDto,
+  SubjectNode,
+} from '../shared/contracts/domain';
 import { call, errorMessage } from '../shared/api';
 
 export type ViewKey = 'catalog' | 'editor' | 'practice' | 'stats' | 'settings';
@@ -8,6 +16,22 @@ export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   message: string;
+}
+
+/** 章节在四级目录中的完整定位：学科 → 平台 → 科目 → 资料（内部容器）→ 章节 */
+export interface ChapterLocation {
+  discipline: DisciplineNode;
+  platform: PlatformNode;
+  subject: SubjectNode;
+  material: MaterialNode;
+  chapter: ChapterNode;
+}
+
+export interface MaterialLocation {
+  disciplineName: string;
+  platformName: string;
+  subjectName: string;
+  material: MaterialNode;
 }
 
 export interface AppContextValue {
@@ -23,7 +47,7 @@ export interface AppContextValue {
   toasts: Toast[];
   toast: (message: string, kind?: Toast['kind']) => void;
   dismissToast: (id: number) => void;
-  findChapter: (id: string | null) => { chapter: ChapterNode; material: MaterialNode } | null;
+  findChapter: (id: string | null) => ChapterLocation | null;
   findMaterial: (id: string | null) => MaterialNode | null;
   findSource: (id: string | null) => SourceDocumentDto | null;
 }
@@ -36,13 +60,15 @@ export function useApp(): AppContextValue {
   return ctx;
 }
 
-export function findChapterInTree(tree: CatalogueTree | null, id: string | null): { chapter: ChapterNode; material: MaterialNode } | null {
+export function findChapterInTree(tree: CatalogueTree | null, id: string | null): ChapterLocation | null {
   if (!tree || !id) return null;
-  for (const p of tree.platforms) {
-    for (const s of p.subjects) {
-      for (const m of s.materials) {
-        const ch = m.chapters.find((c) => c.id === id);
-        if (ch) return { chapter: ch, material: m };
+  for (const d of tree.disciplines) {
+    for (const p of d.platforms) {
+      for (const s of p.subjects) {
+        for (const m of s.materials) {
+          const ch = m.chapters.find((c) => c.id === id);
+          if (ch) return { discipline: d, platform: p, subject: s, material: m, chapter: ch };
+        }
       }
     }
   }
@@ -51,22 +77,29 @@ export function findChapterInTree(tree: CatalogueTree | null, id: string | null)
 
 export function findMaterialInTree(tree: CatalogueTree | null, id: string | null): MaterialNode | null {
   if (!tree || !id) return null;
-  for (const p of tree.platforms) {
-    for (const s of p.subjects) {
-      for (const m of s.materials) {
-        if (m.id === id) return m;
+  for (const d of tree.disciplines) {
+    for (const p of d.platforms) {
+      for (const s of p.subjects) {
+        for (const m of s.materials) {
+          if (m.id === id) return m;
+        }
       }
     }
   }
   return null;
 }
 
-export function allMaterials(tree: CatalogueTree | null): { platformName: string; subjectName: string; material: MaterialNode }[] {
+/** 摊平全部 学科 / 平台 / 科目 / 资料（下拉选择、章节列表等复用） */
+export function allMaterials(tree: CatalogueTree | null): MaterialLocation[] {
   if (!tree) return [];
-  const out: { platformName: string; subjectName: string; material: MaterialNode }[] = [];
-  for (const p of tree.platforms) {
-    for (const s of p.subjects) {
-      for (const m of s.materials) out.push({ platformName: p.name, subjectName: s.name, material: m });
+  const out: MaterialLocation[] = [];
+  for (const d of tree.disciplines) {
+    for (const p of d.platforms) {
+      for (const s of p.subjects) {
+        for (const m of s.materials) {
+          out.push({ disciplineName: d.name, platformName: p.name, subjectName: s.name, material: m });
+        }
+      }
     }
   }
   return out;
@@ -108,11 +141,13 @@ export function useAppState(): AppContextValue {
   const findSource = useCallback(
     (id: string | null): SourceDocumentDto | null => {
       if (!tree || !id) return null;
-      for (const p of tree.platforms) {
-        for (const s of p.subjects) {
-          for (const m of s.materials) {
-            const src = m.sources.find((x) => x.id === id);
-            if (src) return src;
+      for (const d of tree.disciplines) {
+        for (const p of d.platforms) {
+          for (const s of p.subjects) {
+            for (const m of s.materials) {
+              const src = m.sources.find((x) => x.id === id);
+              if (src) return src;
+            }
           }
         }
       }

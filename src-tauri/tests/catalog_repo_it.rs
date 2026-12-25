@@ -7,36 +7,57 @@ use cpa_study_lib::repositories::source_repo;
 use common::*;
 
 #[test]
-fn default_platforms_and_subjects_are_seeded_and_fully_editable() {
+fn default_discipline_platforms_and_subjects_are_seeded_and_fully_editable() {
     if !python_ready() {
         return;
     }
     let root = temp_dir("repo-catalog");
     let ctx = ctx_plain(&root);
     ctx.with_db(|conn| {
+        let disciplines = catalog_repo::list_disciplines(conn)?;
+        assert_eq!(disciplines.len(), 1);
+        assert_eq!(disciplines[0].name, "注册会计师");
+        let d = &disciplines[0];
         let platforms = catalog_repo::list_platforms(conn)?;
         let names: Vec<String> = platforms.iter().map(|p| p.name.clone()).collect();
         assert_eq!(names, vec!["斯尔", "东奥", "正保（中华）", "高顿", "之了", "其他"]);
+        // 每个平台各自拥有 6 个科目
         let subjects = catalog_repo::list_subjects(conn)?;
-        assert_eq!(subjects.len(), 6);
-        assert_eq!(subjects[0].name, "会计");
+        assert_eq!(subjects.len(), 36);
+        for p in &platforms {
+            let own: Vec<_> = subjects.iter().filter(|s| s.platform_id == p.id).collect();
+            assert_eq!(own.len(), 6);
+            assert_eq!(own[0].name, "会计");
+            assert_eq!(p.discipline_id, d.id);
+        }
 
-        // 新增 / 重名校验 / 改名 / 排序
-        let p = catalog_repo::create_platform(conn, "新平台")?;
-        assert!(catalog_repo::create_platform(conn, "新平台").is_err());
+        // 学科 + 平台：同一学科内重名拒绝，不同学科可有同名平台
+        let d2 = catalog_repo::create_discipline(conn, "中级会计职称")?;
+        assert!(catalog_repo::create_discipline(conn, "中级会计职称").is_err());
+        let p = catalog_repo::create_platform(conn, &d.id, "新平台")?;
+        assert!(catalog_repo::create_platform(conn, &d.id, "新平台").is_err());
+        let p_other = catalog_repo::create_platform(conn, &d2.id, "新平台")?;
         let renamed = catalog_repo::rename_platform(conn, &p.id, "改名平台")?;
         assert_eq!(renamed.name, "改名平台");
-        let mut ids: Vec<String> = catalog_repo::list_platforms(conn)?.into_iter().map(|x| x.id).collect();
+        let mut ids: Vec<String> = catalog_repo::list_platforms(conn)?.into_iter().filter(|x| x.discipline_id == d.id).map(|x| x.id).collect();
         let last = ids.pop().unwrap();
         ids.insert(0, last);
         catalog_repo::reorder_platforms(conn, &ids)?;
-        let reordered = catalog_repo::list_platforms(conn)?;
-        assert_eq!(reordered[0].name, "改名平台");
+        let reordered: Vec<String> = catalog_repo::list_platforms(conn)?.into_iter().filter(|x| x.discipline_id == d.id).map(|x| x.name).collect();
+        assert_eq!(reordered[0], "改名平台");
 
-        // 科目增删改
-        let s = catalog_repo::create_subject(conn, "综合阶段")?;
+        // 科目归属平台：在 A 平台新增不影响到 B 平台
+        let s = catalog_repo::create_subject(conn, &p.id, "综合阶段")?;
+        assert_eq!(s.platform_id, p.id);
+        assert!(catalog_repo::create_subject(conn, &p.id, "综合阶段").is_err());
+        assert!(catalog_repo::create_subject(conn, &p_other.id, "综合阶段").is_ok());
         assert_eq!(catalog_repo::rename_subject(conn, &s.id, "综合一")?.name, "综合一");
         catalog_repo::delete_subject(conn, &s.id)?;
+
+        // 学科下还有平台时不可删除；清空平台后可删
+        assert_eq!(catalog_repo::delete_discipline(conn, &d2.id).unwrap_err().code, "conflict");
+        catalog_repo::delete_platform(conn, &p_other.id)?;
+        catalog_repo::delete_discipline(conn, &d2.id)?;
         Ok(())
     })
     .unwrap();
@@ -51,22 +72,33 @@ fn platforms_with_materials_cannot_be_deleted_and_invalid_fk_is_rejected() {
     let ctx = ctx_plain(&root);
     ctx.with_db(|conn| {
         let p = catalog_repo::list_platforms(conn)?.remove(0);
-        let s = catalog_repo::list_subjects(conn)?.remove(0);
+        let s = catalog_repo::list_subjects(conn)?.into_iter().find(|x| x.platform_id == p.id).unwrap();
         let m = catalog_repo::create_material(conn, &p.id, &s.id, "打好基础")?;
         let err = catalog_repo::delete_platform(conn, &p.id).unwrap_err();
         assert_eq!(err.code, "conflict");
         let err = catalog_repo::delete_subject(conn, &s.id).unwrap_err();
         assert_eq!(err.code, "conflict");
-        // 不存在的平台/科目
+        // 不存在的平台 / 不存在的科目 / 不属于该平台的科目
         let err = catalog_repo::create_material(conn, "nope", &s.id, "x").unwrap_err();
         assert_eq!(err.code, "validation_error");
-        // 移动资料
+        let err = catalog_repo::create_material(conn, &p.id, "no-subject", "x").unwrap_err();
+        assert_eq!(err.code, "validation_error");
         let p2 = catalog_repo::list_platforms(conn)?.into_iter().find(|x| x.id != p.id).unwrap();
-        let moved = catalog_repo::move_material(conn, &m.id, &p2.id, &s.id)?;
-        assert_eq!(moved.platform_id, p2.id);
-        // 删除资料后平台可删
+        let s2 = catalog_repo::list_subjects(conn)?.into_iter().find(|x| x.platform_id == p2.id).unwrap();
+        let err = catalog_repo::create_material(conn, &p2.id, &s.id, "跨平台科目").unwrap_err();
+        assert_eq!(err.code, "validation_error");
+        // 移动资料到另一个平台（使用该平台自己的科目）
+        let moved = catalog_repo::move_material(conn, &m.id, &p2.id, &s2.id)?;
+        assert_eq!((moved.platform_id.as_str(), moved.subject_id.as_str()), (p2.id.as_str(), s2.id.as_str()));
+        // 目标平台与原平台不匹配的科目必须拒绝
+        assert!(catalog_repo::move_material(conn, &m.id, &p.id, &s2.id).is_err());
+        // 删除资料后原平台可删（其私有科目随平台级联删除）
         catalog_repo::delete_material(conn, &m.id)?;
+        let before: i64 = conn.query_row("SELECT COUNT(*) FROM subjects WHERE platform_id = ?1", rusqlite::params![p.id], |r| r.get(0))?;
+        assert_eq!(before, 6);
         catalog_repo::delete_platform(conn, &p.id)?;
+        let after: i64 = conn.query_row("SELECT COUNT(*) FROM subjects WHERE platform_id = ?1", rusqlite::params![p.id], |r| r.get(0))?;
+        assert_eq!(after, 0);
         Ok(())
     })
     .unwrap();
@@ -81,7 +113,7 @@ fn chapter_entry_creates_container_and_orphan_cleanup_removes_material() {
     let ctx = ctx_plain(&root);
     ctx.with_db(|conn| {
         let p = catalog_repo::list_platforms(conn)?.remove(0);
-        let s = catalog_repo::list_subjects(conn)?.remove(0);
+        let s = catalog_repo::list_subjects(conn)?.into_iter().find(|x| x.platform_id == p.id).unwrap();
         // 直接在 平台→科目 下建章节：内部生成同名资料容器，页码范围初始为占位 1–1
         let c1 = catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第一章 总论")?;
         assert_eq!(c1.title, "第一章 总论");
@@ -93,6 +125,9 @@ fn chapter_entry_creates_container_and_orphan_cleanup_removes_material() {
         assert_eq!(catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第一章 总论").unwrap_err().code, "conflict");
         assert!(catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "  ").is_err());
         assert!(catalog_repo::create_chapter_entry(conn, "nope", &s.id, "第二章").is_err());
+        // 用别的平台的科目 id 建章会被拒绝
+        let p2 = catalog_repo::list_platforms(conn)?.into_iter().find(|x| x.id != p.id).unwrap();
+        assert!(catalog_repo::create_chapter_entry(conn, &p2.id, &s.id, "第二章").is_err());
         // 第二个章节使用独立的资料容器
         let c2 = catalog_repo::create_chapter_entry(conn, &p.id, &s.id, "第二章 存货")?;
         assert_ne!(c1.material_id, c2.material_id);
@@ -136,7 +171,7 @@ fn foreign_key_and_check_constraints_are_enforced() {
         assert!(bad.is_err());
         // CHECK 失败：页码为 0
         let p = catalog_repo::list_platforms(conn)?.remove(0);
-        let s = catalog_repo::list_subjects(conn)?.remove(0);
+        let s = catalog_repo::list_subjects(conn)?.into_iter().find(|x| x.platform_id == p.id).unwrap();
         let m = catalog_repo::create_material(conn, &p.id, &s.id, "约束测试")?;
         let bad_chapter = conn.execute(
             "INSERT INTO chapters(id, material_id, title, page_start, page_end, sort_index, created_at, updated_at) VALUES ('c1', ?1, '第一章', 0, 1, 0, ?2, ?2)",
@@ -147,7 +182,11 @@ fn foreign_key_and_check_constraints_are_enforced() {
         let chapter = catalog_repo::create_chapter(conn, &m.id, "第一章", 1, 2, 0)?;
         let src_id = "src-x";
         let _ = src_id;
-        conn.execute("INSERT INTO platforms(id,name,sort_index,created_at,updated_at) VALUES ('pp','平台X',9,?1,?1)", rusqlite::params![now])?;
+        let did: String = conn.query_row("SELECT id FROM disciplines LIMIT 1", [], |r| r.get(0))?;
+        conn.execute(
+            "INSERT INTO platforms(id,discipline_id,name,sort_index,created_at,updated_at) VALUES ('pp',?1,'平台X',9,?2,?2)",
+            rusqlite::params![did, now],
+        )?;
         let _ = p;
         let _ = chapter;
         Ok(())
@@ -303,7 +342,7 @@ fn data_persists_across_restart() {
         assert_eq!(chs.len(), 1);
         assert_eq!(chs[0].id, chapter_id);
         let tree = catalog_repo::get_catalogue_tree(conn)?;
-        let node = tree.platforms.iter().flat_map(|p| p.subjects.iter()).flat_map(|s| s.materials.iter()).find(|m| m.material.id == mid).unwrap();
+        let node = tree.disciplines.iter().flat_map(|d| d.platforms.iter()).flat_map(|p| p.subjects.iter()).flat_map(|s| s.materials.iter()).find(|m| m.material.id == mid).unwrap();
         assert_eq!(node.sources.len(), 1);
         assert_eq!(node.chapters[0].chapter.title, "第一章 会计概述");
         Ok(())
@@ -350,7 +389,7 @@ fn catalogue_tree_assembles_counts_per_chapter() {
             }
         }
         let tree = catalog_repo::get_catalogue_tree(conn)?;
-        let mat = tree.platforms.iter().flat_map(|p| p.subjects.iter()).flat_map(|s| s.materials.iter()).find(|m| m.chapters.len() == 2).unwrap();
+        let mat = tree.disciplines.iter().flat_map(|d| d.platforms.iter()).flat_map(|p| p.subjects.iter()).flat_map(|s| s.materials.iter()).find(|m| m.chapters.len() == 2).unwrap();
         let c1 = &mat.chapters[0];
         assert_eq!((c1.question_count, c1.confirmed_count, c1.pending_count, c1.flagged_count), (3, 1, 1, 1));
         let c2 = &mat.chapters[1];

@@ -32,3 +32,7 @@ Thumbs.db
 # build/packaging artifacts (not committed)
 worker/ocr/packaging/build/
 release/
+
+# Python
+__pycache__/
+*.pyc

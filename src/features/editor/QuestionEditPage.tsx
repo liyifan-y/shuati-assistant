@@ -29,12 +29,12 @@ export default function QuestionEditPage() {
 
   const chapterOptions = useMemo(() => {
     const out: { id: string; materialId: string; label: string; questionCount: number }[] = [];
-    for (const { platformName, subjectName, material } of allMaterials(tree)) {
+    for (const { disciplineName, platformName, subjectName, material } of allMaterials(tree)) {
       for (const c of material.chapters) {
         out.push({
           id: c.id,
           materialId: c.materialId,
-          label: `${platformName} / ${subjectName} / ${c.title}（${c.questionCount} 题）`,
+          label: `${disciplineName} / ${platformName} / ${subjectName} / ${c.title}（${c.questionCount} 题）`,
           questionCount: c.questionCount,
         });
       }
