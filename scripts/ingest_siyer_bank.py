@@ -51,7 +51,7 @@ SUBJECTIVE_KINDS = {
     '综合题': 'comprehensive',
     '简答题': 'comprehensive',
     '案例分析题': 'comprehensive',
-    '计算问答题': 'comprehensive',
+    '计算问答题': 'calculation',  # 税法等科目的计算问答按「计算分析」类主观题处理
 }
 KIND_LABELS = {
     'single_choice': '单选',
@@ -87,7 +87,10 @@ OPT_RE = re.compile(r'^([A-D])\s*[.．、]\s*(.*)$')
 
 
 def is_furniture(s: str) -> bool:
-    if s.startswith('新浪微博@') or s.startswith('买新课加VX') or s.startswith('只做好题·会计'):
+    if s.startswith('新浪微博@') or s.startswith('买新课加VX') or s.startswith('只做好题'):
+        return True
+    # 各科书目不同：页眉「只做好题·税法 题目册/答案册」、页脚广告（初级、中级、注会、税务师 更多精品网课…）
+    if s.startswith('初级、中级、注会') or '更多精品网课' in s or '高端押题' in s:
         return True
     return re.fullmatch(r'·\s*\d+\s*·', s) is not None
 
@@ -127,7 +130,9 @@ def find_q_chapters(doc):
             j = next((k for k, x in enumerate(rest) if sec_kind(x)), None)
             if j is None or j > 2:
                 continue
-            title_parts = ([m.group(2).strip()] if m.group(2).strip() else []) + rest[:j]
+            # 章标题与题型分节之间可能夹着「做新变 / 注：…」提示框（如税法第二章），不计入标题
+            extra = [x for x in rest[:j] if x.strip() not in ('做新变', '续表') and not x.strip().startswith('注：')]
+            title_parts = ([m.group(2).strip()] if m.group(2).strip() else []) + extra
             starts.append({'num': num, 'title': clean_title(''.join(title_parts)), 'page': p + 1})
             break
     uniq = []
@@ -288,10 +293,13 @@ def parse_questions(doc, ch):
             continue
         if kind in ('single_choice', 'multiple_choice'):
             om = OPT_RE.match(s)
-            if om and len(cur['options']) < 4 and om.group(1) == 'ABCD'[len(cur['options'])]:
-                cur['options'].append({'key': om.group(1), 'text': norm(om.group(2))})
-                cur['page_end'] = page
-                continue
+            if om and len(cur['options']) < 4:
+                expected = 'ABCD'[len(cur['options'])]
+                # OCR 偶发把选项字母识别错（如第 4 个选项印成 B）：只要不晚于期望字母就按位置收下并纠正为 A–D
+                if 'ABCD'.index(om.group(1)) <= 'ABCD'.index(expected):
+                    cur['options'].append({'key': expected, 'text': norm(om.group(2))})
+                    cur['page_end'] = page
+                    continue
             if cur['options']:
                 cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
             else:
