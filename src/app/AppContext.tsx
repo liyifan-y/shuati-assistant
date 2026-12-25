@@ -37,6 +37,9 @@ export interface MaterialLocation {
 export interface AppContextValue {
   view: ViewKey;
   setView: (v: ViewKey) => void;
+  /** 上传/操作的目标科目：可以只选科目（如整本上传），此时 chapterId 为空 */
+  subjectId: string | null;
+  setSubjectId: (id: string | null) => void;
   chapterId: string | null;
   setChapterId: (id: string | null) => void;
   materialId: string | null;
@@ -89,6 +92,24 @@ export function findMaterialInTree(tree: CatalogueTree | null, id: string | null
   return null;
 }
 
+/** 科目在四级目录中的位置（只选科目、尚未选章节时使用） */
+export interface SubjectLocation {
+  discipline: DisciplineNode;
+  platform: PlatformNode;
+  subject: SubjectNode;
+}
+
+export function findSubjectInTree(tree: CatalogueTree | null, id: string | null): SubjectLocation | null {
+  if (!tree || !id) return null;
+  for (const d of tree.disciplines) {
+    for (const p of d.platforms) {
+      const s = p.subjects.find((x) => x.id === id);
+      if (s) return { discipline: d, platform: p, subject: s };
+    }
+  }
+  return null;
+}
+
 /** 摊平全部 学科 / 平台 / 科目 / 资料（下拉选择、章节列表等复用） */
 export function allMaterials(tree: CatalogueTree | null): MaterialLocation[] {
   if (!tree) return [];
@@ -108,6 +129,7 @@ export function allMaterials(tree: CatalogueTree | null): MaterialLocation[] {
 /** 供各页面复用的树加载 + 轻提示 hook 逻辑（组合在 App 内） */
 export function useAppState(): AppContextValue {
   const [view, setView] = useState<ViewKey>('catalog');
+  const [subjectId, setSubjectId] = useState<string | null>(null);
   const [chapterId, setChapterId] = useState<string | null>(null);
   const [materialId, setMaterialId] = useState<string | null>(null);
   const [tree, setTree] = useState<CatalogueTree | null>(null);
@@ -161,6 +183,8 @@ export function useAppState(): AppContextValue {
     () => ({
       view,
       setView,
+      subjectId,
+      setSubjectId,
       chapterId,
       setChapterId,
       materialId,
@@ -175,7 +199,7 @@ export function useAppState(): AppContextValue {
       findMaterial,
       findSource,
     }),
-    [view, chapterId, materialId, tree, treeError, reloadTree, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
+    [view, subjectId, chapterId, materialId, tree, treeError, reloadTree, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
   );
 }
 

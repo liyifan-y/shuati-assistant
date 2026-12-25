@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { useApp } from '../../app/AppContext';
+import { findSubjectInTree, useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { DisciplineNode, PlatformNode, SubjectNode } from '../../shared/contracts/domain';
 import UploadPanel from '../import/UploadPanel';
@@ -42,7 +42,7 @@ function sameTarget(a: AddingTarget, b: AddingTarget): boolean {
 
 export default function CatalogPage() {
   const app = useApp();
-  const { tree, reloadTree, toast, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter } = app;
+  const { tree, reloadTree, toast, subjectId, setSubjectId, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter } = app;
   const [expandedDisciplines, setExpandedDisciplines] = useState<Set<string>>(new Set());
   const [expandedPlatforms, setExpandedPlatforms] = useState<Set<string>>(new Set());
   const [collapsedSubjects, setCollapsedSubjects] = useState<Set<string>>(new Set());
@@ -77,6 +77,24 @@ export default function CatalogPage() {
       return next;
     });
   }, [tree]);
+
+  // 当前生效的目标科目：选了章节就是章节所属科目，否则是单独选中的科目（右侧「目标科目」下拉或点击目录科目行）
+  const activeSubjectId = findChapter(chapterId)?.subject.id ?? subjectId;
+
+  // 在右侧上传面板切换目标科目时，把左侧目录对应学科/平台/科目展开，方便直接看到该科目的章节
+  useEffect(() => {
+    if (!subjectId || !tree) return;
+    const loc = findSubjectInTree(tree, subjectId);
+    if (!loc) return;
+    setExpandedDisciplines((prev) => (prev.has(loc.discipline.id) ? prev : new Set(prev).add(loc.discipline.id)));
+    setExpandedPlatforms((prev) => (prev.has(loc.platform.id) ? prev : new Set(prev).add(loc.platform.id)));
+    setCollapsedSubjects((prev) => {
+      if (!prev.has(subjectId)) return prev;
+      const next = new Set(prev);
+      next.delete(subjectId);
+      return next;
+    });
+  }, [subjectId, tree]);
 
   const run = async (fn: () => Promise<unknown>, okMsg?: string): Promise<boolean> => {
     setBusy(true);
@@ -183,6 +201,7 @@ export default function CatalogPage() {
         toast('科目已创建', 'success');
       } else {
         const created = await call('create_chapter_entry', { platformId: adding.platformId, subjectId: adding.subjectId, title: name });
+        setSubjectId(adding.subjectId);
         setChapterId(created.id);
         setMaterialId(created.materialId);
         setExpandedDisciplines((prev) => new Set(prev).add(adding.disciplineId));
@@ -224,17 +243,26 @@ export default function CatalogPage() {
   const deleteDiscipline = async (d: DisciplineNode) => {
     if (!window.confirm(`删除学科「${d.name}」？（仅当学科下没有任何平台时可删除，请先删除其下的平台与章节）`)) return;
     const ok = await run(() => call('delete_discipline', { id: d.id }), '学科已删除');
-    if (ok) clearSelectionIf((loc) => loc.discipline.id === d.id);
+    if (ok) {
+      clearSelectionIf((loc) => loc.discipline.id === d.id);
+      if (findSubjectInTree(tree, subjectId)?.discipline.id === d.id) setSubjectId(null);
+    }
   };
   const deletePlatform = async (p: PlatformNode) => {
     if (!window.confirm(`删除平台「${p.name}」？（仅当平台下没有任何章节时可删除；平台下的科目会一并删除）`)) return;
     const ok = await run(() => call('delete_platform', { id: p.id }), '平台已删除');
-    if (ok) clearSelectionIf((loc) => loc.platform.id === p.id);
+    if (ok) {
+      clearSelectionIf((loc) => loc.platform.id === p.id);
+      if (findSubjectInTree(tree, subjectId)?.platform.id === p.id) setSubjectId(null);
+    }
   };
   const deleteSubject = async (s: SubjectNode) => {
     if (!window.confirm(`删除科目「${s.name}」？（仅当该科目下没有任何章节时可删除，请先删除该科目下的章节）`)) return;
     const ok = await run(() => call('delete_subject', { id: s.id }), '科目已删除');
-    if (ok) clearSelectionIf((loc) => loc.subject.id === s.id);
+    if (ok) {
+      clearSelectionIf((loc) => loc.subject.id === s.id);
+      if (subjectId === s.id) setSubjectId(null);
+    }
   };
   const deleteChapter = async (chapterIdToDelete: string, title: string, belongsMaterialId: string, materialChapterCount: number) => {
     if (!window.confirm(`删除章节「${title}」？该章节的题目、作答记录、错题与上传记录将一并删除（已入库题目的 PDF 若只属于本章也会清理），且不可恢复。`)) return;
@@ -312,7 +340,7 @@ export default function CatalogPage() {
         <div>
           <div className="page-title">题库</div>
           <div className="page-sub">
-            学科 → 平台 → 科目 → 章节，适用于任意考试。在学科下建平台、平台下建科目、科目下建章节；右侧按「科目 → 章节」两级上传题目与答案 PDF，由助手解析入库后即可刷题。
+            学科 → 平台 → 科目 → 章节，适用于任意考试。左侧目录点科目或章节即可选中上传目标，也可在右侧按「目标科目 → 目标章节」两级选择；上传题目与答案 PDF 后由助手解析入库即可刷题。
           </div>
         </div>
         <div className="row">
@@ -518,6 +546,7 @@ export default function CatalogPage() {
                               p.subjects.map((s) => {
                                 const chapters = chaptersOfSubject(s);
                                 const collapsed = collapsedSubjects.has(s.id);
+                                const isActiveSubject = activeSubjectId === s.id;
                                 const addingChapterHere =
                                   adding !== null &&
                                   adding.kind === 'chapter' &&
@@ -527,7 +556,7 @@ export default function CatalogPage() {
                                 const subjectIds = p.subjects.map((x) => x.id);
                                 return (
                                   <div key={s.id}>
-                                    <div className="tree-row tree-subject">
+                                    <div className={`tree-row tree-subject ${isActiveSubject ? 'selected' : ''}`}>
                                       {chapters.length > 0 ? (
                                         <button
                                           type="button"
@@ -547,11 +576,29 @@ export default function CatalogPage() {
                                       ) : (
                                         <span
                                           className="tree-label"
-                                          onClick={() => {
-                                            if (chapters.length > 0) toggleInSet(setCollapsedSubjects, s.id);
+                                          onClick={(e) => {
+                                            if (e.detail > 1) return;
+                                            if (!isActiveSubject) {
+                                              // 选中该科目作为上传目标（右侧「目标科目」同步；章节留空，由下一级选择或整本上传）
+                                              setSubjectId(s.id);
+                                              setChapterId(null);
+                                              setMaterialId(null);
+                                              expandSubject(s.id);
+                                            } else if (chapters.length > 0) {
+                                              // 已选中该科目：再点一次收起/展开章节
+                                              toggleInSet(setCollapsedSubjects, s.id);
+                                            }
                                           }}
                                           onDoubleClick={() => setEditing({ kind: 'subject', id: s.id, value: s.name })}
-                                          title={chapters.length > 0 ? '单击收起/展开章节，双击重命名科目' : '双击重命名科目'}
+                                          title={
+                                            isActiveSubject
+                                              ? chapters.length > 0
+                                                ? '已选中该科目：单击收起/展开章节，双击重命名科目'
+                                                : '已选中该科目，双击重命名科目'
+                                              : chapters.length > 0
+                                                ? '单击选中该科目（再点收起/展开章节），双击重命名科目'
+                                                : '单击选中该科目，双击重命名科目'
+                                          }
                                         >
                                           {s.name}
                                         </span>
@@ -614,6 +661,7 @@ export default function CatalogPage() {
                                             <span
                                               className="tree-label grow"
                                               onClick={() => {
+                                                setSubjectId(s.id);
                                                 setChapterId(ch.id);
                                                 setMaterialId(m.id);
                                               }}

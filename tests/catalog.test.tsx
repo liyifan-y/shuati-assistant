@@ -38,40 +38,57 @@ describe('CatalogPage（题库目录：学科 → 平台 → 科目 → 章节�
     expect(screen.getByText('1 个章节')).toBeInTheDocument();
   });
 
-  it('点击章节同时选中章节与所属资料', async () => {
+  it('点击章节同时选中章节、所属资料与所属科目', async () => {
     callMock.mockReset();
-    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null, subjectId: null });
     renderWithApp(<CatalogPage />, value);
     await userEvent.click((await screen.findAllByText('第一章 会计概述'))[0]);
+    expect(value.setSubjectId).toHaveBeenCalledWith('s1');
     expect(value.setChapterId).toHaveBeenCalledWith('ch1');
     expect(value.setMaterialId).toHaveBeenCalledWith('m1');
   });
 
-  it('未选章节时右侧仍显示上传对话框，可通过「目标科目 → 目标章节」两级选择', async () => {
+  it('未选章节时右侧仍显示上传对话框：先选目标科目，章节不自动替选，留给第二级明确选择', async () => {
     callMock.mockReset();
-    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null, subjectId: null });
     renderWithApp(<CatalogPage />, value);
     expect(screen.getByText('选择科目与章节并上传 PDF')).toBeInTheDocument();
     const subjectSelect = screen.getByLabelText('目标科目');
     const chapterSelect = screen.getByLabelText('目标章节');
     expect(subjectSelect).toHaveValue('');
     expect(chapterSelect).toBeDisabled();
-    // 目标科目下拉按 学科 / 平台 / 科目 标注；选中后自动落到该科目第一章
+    // 目标科目下拉按 学科 / 平台 / 科目 标注
     expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 会计（1 章）' })).toBeInTheDocument();
     await userEvent.selectOptions(subjectSelect, 's1');
-    expect(value.setChapterId).toHaveBeenCalledWith('ch1');
-    expect(value.setMaterialId).toHaveBeenCalledWith('m1');
+    expect(value.setSubjectId).toHaveBeenCalledWith('s1');
+    // 不再自动落到第一章：清空章节，等用户在「目标章节」里选（或无题目的科目默认「整本科目」）
+    expect(value.setChapterId).toHaveBeenCalledWith(null);
+    expect(value.setMaterialId).toHaveBeenCalledWith(null);
   });
 
-  it('目标科目只列出已有章节的科目；展开东奥后可在目录看到它自己的科目', async () => {
+  it('目标科目列出全部科目（含暂无章节的空科目，可整本上传）；展开东奥后可在目录看到它自己的科目', async () => {
     callMock.mockReset();
-    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null });
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null, subjectId: null });
     renderWithApp(<CatalogPage />, value);
-    // 东奥 / 会计 没有章节，不在可选科目里
-    expect(screen.queryByRole('option', { name: /东奥 \/ 会计/ })).toBeNull();
+    // 东奥 / 会计 没有章节，也出现在可选科目里（选中后可整本上传）
+    expect(screen.getByRole('option', { name: '注册会计师 / 东奥 / 会计（暂无章节，可整本上传）' })).toBeInTheDocument();
     // 展开东奥后，在目录里能看到它的科目
     await userEvent.click(screen.getByRole('button', { name: '展开平台 东奥' }));
     expect(screen.getByRole('button', { name: '在 东奥 / 会计 下新建章节' })).toBeInTheDocument();
+  });
+
+  it('左侧目录点击科目名即可选中科目（不自动选章节、不收起章节）', async () => {
+    callMock.mockReset();
+    const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null, subjectId: null });
+    renderWithApp(<CatalogPage />, value);
+    const tree = screen.getByRole('tree', { name: '题库目录' });
+    expect(await within(tree).findByText('第一章 会计概述')).toBeInTheDocument();
+    await userEvent.click(within(tree).getByText('会计'));
+    expect(value.setSubjectId).toHaveBeenCalledWith('s1');
+    expect(value.setChapterId).toHaveBeenCalledWith(null);
+    expect(value.setMaterialId).toHaveBeenCalledWith(null);
+    // 选中科目后章节仍然展开可见
+    expect(within(tree).getByText('第一章 会计概述')).toBeInTheDocument();
   });
 
   it('科目行有「＋章节」入口：输入时即时预览四级路径，「建」按钮随输入启用/禁用', async () => {

@@ -730,7 +730,8 @@ h4 {
   margin-left: 2px;
 }
 
-.tree-chapter.selected .tree-label {
+.tree-chapter.selected .tree-label,
+.tree-subject.selected .tree-label {
   color: var(--primary);
   font-weight: 600;
 }

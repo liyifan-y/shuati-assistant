@@ -60,6 +60,10 @@ KIND_LABELS = {
     'comprehensive': '综合',
 }
 
+# 应用里「目标章节」选「整本科目」时自动创建的占位章节名（不含「第X章」）。
+# 整本 PDF（多章）→ 整书入库并删除占位；单章 PDF → 直接写入占位章节并把标题改成解析出的「第X章 …」。
+WHOLE_CHAPTER_TITLE = '整本上传（待解析）'
+
 
 def cn_to_int(s: str) -> int:
     if s == '十':
@@ -499,7 +503,7 @@ def extract_single_chapter(question_doc, answer_doc, target_num, target_title):
     keys, details, dpages, dpend, kinds = parse_details(answer_doc, ach)
     out_qs = _validate_and_build(qs, keys, details, dpages, dpend, kinds, target_num, ach['page'])
     return {
-        'num': target_num, 'title': target_title,
+        'num': target_num, 'title': target_title, 'source_title': qch['title'],
         'page_start': qch['page'], 'page_end': qch['end'],
         'answer_page_start': ach['page'], 'answer_page_end': ach['end'],
         'questions': out_qs,
@@ -874,9 +878,15 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
     page_end = q_page_count
     if ch['num'] is not None and len(find_q_chapters(q_doc)) > 1:
         page_start, page_end = ch['page_start'], ch['page_end']
+    new_title = row['chapter_title']
+    if row['chapter_title'] == WHOLE_CHAPTER_TITLE:
+        # 选「整本科目」但上传的是单章 PDF：把占位章节改名为解析出的真实章节标题
+        parsed_title = f"第{int_to_cn(ch['num'])}章 {ch.get('source_title') or ''}".strip()
+        if parsed_title != f"第{int_to_cn(ch['num'])}章":
+            new_title = parsed_title
     conn.execute(
-        "UPDATE chapters SET page_start=?, page_end=?, updated_at=? WHERE id=?",
-        (page_start, page_end, now, row['chapter_id']),
+        "UPDATE chapters SET title=?, page_start=?, page_end=?, updated_at=? WHERE id=?",
+        (new_title, page_start, page_end, now, row['chapter_id']),
     )
     # 若 PDF 内的真实章范围与首页不同（如整本上传），题目引用的页码需要相对整个 PDF，extract 已按整本页码给出
     questions = ch['questions']
@@ -887,7 +897,7 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
     )
     return {
         'upload_id': upload_id, 'mode': 'single_chapter',
-        'chapter_id': row['chapter_id'], 'chapter_title': row['chapter_title'],
+        'chapter_id': row['chapter_id'], 'chapter_title': new_title,
         'discipline': row['discipline_name'], 'platform': row['platform_name'], 'subject': row['subject_name'],
         'replaced_questions': old_q, 'questions': total,
         'kinds': {k: sum(1 for q in questions if q['kind'] == k) for k in KIND_LABELS if any(q['kind'] == k for q in questions)},

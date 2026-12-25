@@ -120,7 +120,7 @@ describe('UploadPanel（题库页上传对话框）', () => {
     expect(callMock).not.toHaveBeenCalledWith('submit_inbox_upload', expect.anything());
   });
 
-  it('目标科目 → 目标章节 两级选择：切换科目自动落到该科目第一章，章节下拉只列该科目的章节', async () => {
+  it('目标科目 → 目标章节 两级选择：章节下拉只列当前科目的章节；切换科目清空章节等待重新选择', async () => {
     callMock.mockReset();
     callMock.mockImplementation(async () => [] as never);
     const tree: CatalogueTree = sampleTree();
@@ -175,10 +175,11 @@ describe('UploadPanel（题库页上传对话框）', () => {
     const chapterSelect = screen.getByLabelText('目标章节');
     expect(subjectSelect).toHaveValue('s1');
     expect(chapterSelect).toHaveValue('ch1');
-    // 科目下拉按 学科 / 平台 / 科目 标注，只列有章节的科目
+    // 科目下拉按 学科 / 平台 / 科目 标注，列出全部科目（暂无章节的科目可整本上传）
     expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 会计（2 章）' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 税法（1 章）' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /东奥 \/ 会计/ })).toBeNull();
+    expect(screen.getByRole('option', { name: '注册会计师 / 斯尔 / 审计（暂无章节，可整本上传）' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '注册会计师 / 东奥 / 会计（暂无章节，可整本上传）' })).toBeInTheDocument();
     // 章节下拉只列当前科目的章节
     expect(within(chapterSelect).getByRole('option', { name: '第一章 会计概述（3 题）' })).toBeInTheDocument();
     expect(within(chapterSelect).getByRole('option', { name: '第二章 存货（5 题）' })).toBeInTheDocument();
@@ -188,9 +189,10 @@ describe('UploadPanel（题库页上传对话框）', () => {
     await userEvent.selectOptions(chapterSelect, 'ch1b');
     expect(value.setChapterId).toHaveBeenCalledWith('ch1b');
     expect(value.setMaterialId).not.toHaveBeenCalled();
-    // 切换科目到 税法：自动选中它自己的第一章（material 也随之切换）
+    // 切换科目到 税法：只选中科目并清空原章节，由用户在第二级再选具体章节（不自动替选第一章）
     await userEvent.selectOptions(subjectSelect, 's3');
-    expect(value.setChapterId).toHaveBeenLastCalledWith('ch9');
-    expect(value.setMaterialId).toHaveBeenLastCalledWith('m3');
+    expect(value.setSubjectId).toHaveBeenLastCalledWith('s3');
+    expect(value.setChapterId).toHaveBeenLastCalledWith(null);
+    expect(value.setMaterialId).toHaveBeenLastCalledWith(null);
   });
 });

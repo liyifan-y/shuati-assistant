@@ -103,6 +103,8 @@ export function makeAppValue(tree: CatalogueTree | null = sampleTree(), override
   const value: AppContextValue = {
     view: 'catalog',
     setView: vi.fn(),
+    subjectId: null,
+    setSubjectId: vi.fn(),
     chapterId: 'ch1',
     setChapterId: vi.fn(),
     materialId: 'm1',
