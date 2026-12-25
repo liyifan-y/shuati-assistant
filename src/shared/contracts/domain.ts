@@ -502,6 +502,11 @@ export interface ChapterStatDto {
   chapterId: string;
   chapterTitle: string;
   materialName: string;
+  /** 四级目录定位：学科 → 平台 → 科目 → 章节 */
+  disciplineId: string;
+  disciplineName: string;
+  platformId: string;
+  platformName: string;
   subjectName: string;
   questionCount: number;
   confirmedCount: number;

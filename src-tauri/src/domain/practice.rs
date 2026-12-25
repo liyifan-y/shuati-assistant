@@ -189,6 +189,11 @@ pub struct ChapterStatDto {
     pub chapter_id: String,
     pub chapter_title: String,
     pub material_name: String,
+    /// 四级目录定位：学科 → 平台 → 科目 → 章节（统计页按此分组/标注，避免不同科目章节混在一起）
+    pub discipline_id: String,
+    pub discipline_name: String,
+    pub platform_id: String,
+    pub platform_name: String,
     pub subject_name: String,
     pub question_count: i64,
     pub confirmed_count: i64,

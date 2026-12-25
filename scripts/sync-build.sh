@@ -29,7 +29,7 @@ cat > "$DST/package.json" <<'JSON'
 {
   "name": "cpa-study-build",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "scripts": {
     "build": "node -e \"console.log('frontend already built in source dir')\""
   }

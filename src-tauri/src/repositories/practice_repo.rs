@@ -467,7 +467,7 @@ pub fn get_stats(conn: &Connection) -> AppResult<StatsDto> {
     let correct_rate = if total_attempts > 0 { Some(correct_attempts as f64 / total_attempts as f64) } else { None };
 
     let mut stmt = conn.prepare(
-        "SELECT ch.id, ch.title, mat.name, su.name,
+        "SELECT ch.id, ch.title, mat.name, su.name, COALESCE(d.id, ''), COALESCE(d.name, ''), pl.id, pl.name,
            (SELECT COUNT(*) FROM questions q WHERE q.chapter_id = ch.id AND q.deleted_at IS NULL) AS qcount,
            (SELECT COUNT(*) FROM questions q WHERE q.chapter_id = ch.id AND q.deleted_at IS NULL AND q.review_status = 'confirmed' AND q.kind != 'unsupported') AS ccount,
            (SELECT COUNT(*) FROM attempts a JOIN questions q ON q.id = a.question_id WHERE q.chapter_id = ch.id) AS answered,
@@ -477,23 +477,28 @@ pub fn get_stats(conn: &Connection) -> AppResult<StatsDto> {
          JOIN materials mat ON mat.id = ch.material_id
          JOIN subjects su ON su.id = mat.subject_id
          JOIN platforms pl ON pl.id = mat.platform_id
-         ORDER BY pl.sort_index, su.sort_index, mat.sort_index, ch.sort_index",
+         LEFT JOIN disciplines d ON d.id = pl.discipline_id
+         ORDER BY COALESCE(d.sort_index, 0), COALESCE(d.name, ''), pl.sort_index, su.sort_index, mat.sort_index, ch.sort_index",
     )?;
     let mut chapters: Vec<ChapterStatDto> = stmt
         .query_map([], |r| {
-            let answered: i64 = r.get(6)?;
-            let correct: i64 = r.get(7)?;
+            let answered: i64 = r.get(10)?;
+            let correct: i64 = r.get(11)?;
             Ok(ChapterStatDto {
                 chapter_id: r.get(0)?,
                 chapter_title: r.get(1)?,
                 material_name: r.get(2)?,
                 subject_name: r.get(3)?,
-                question_count: r.get(4)?,
-                confirmed_count: r.get(5)?,
+                discipline_id: r.get(4)?,
+                discipline_name: r.get(5)?,
+                platform_id: r.get(6)?,
+                platform_name: r.get(7)?,
+                question_count: r.get(8)?,
+                confirmed_count: r.get(9)?,
                 answered_count: answered,
                 correct_count: correct,
                 correct_rate: if answered > 0 { Some(correct as f64 / answered as f64) } else { None },
-                wrong_count: r.get(8)?,
+                wrong_count: r.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

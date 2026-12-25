@@ -1,8 +1,33 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { ChapterStatDto, StatsDto } from '../../shared/contracts/domain';
 import { formatPercent } from '../../shared/format';
+
+interface ChapterGroup {
+  key: string;
+  path: string;
+  chapters: ChapterStatDto[];
+}
+
+/** 章节所属目录：学科 / 平台 / 科目（老数据或测试数据缺字段时自动跳过空值） */
+function scopePath(c: ChapterStatDto): string {
+  const parts = [c.disciplineName, c.platformName, c.subjectName].filter((x) => !!x && x.trim().length > 0);
+  return parts.join(' / ');
+}
+
+/** 按后端返回的目录顺序（学科 → 平台 → 科目）把相邻同目录的章节归为一组 */
+function groupByDirectory(chapters: ChapterStatDto[]): ChapterGroup[] {
+  const groups: ChapterGroup[] = [];
+  for (const c of chapters) {
+    const path = scopePath(c);
+    const key = `${c.disciplineId ?? ''}|${c.platformId ?? ''}|${path}`;
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.chapters.push(c);
+    else groups.push({ key, path: path || c.subjectName || '未分类', chapters: [c] });
+  }
+  return groups;
+}
 
 export default function StatsPage() {
   const { toast } = useApp();
@@ -25,6 +50,8 @@ export default function StatsPage() {
     void load();
   }, [load]);
 
+  const groups = useMemo(() => (stats ? groupByDirectory(stats.chapters) : []), [stats]);
+
   if (!stats) {
     return (
       <div className="page">
@@ -41,6 +68,35 @@ export default function StatsPage() {
 
   const chapters: ChapterStatDto[] = sortByWrong ? [...stats.chapters].sort((a, b) => b.wrongCount - a.wrongCount) : stats.chapters;
   const maxWrong = Math.max(1, ...stats.chapters.map((c) => c.wrongCount));
+
+  /** 章节明细每行的统计列（目录顺序分组 / 按错题数排序两种视图共用） */
+  const statCells = (c: ChapterStatDto) => (
+    <>
+      <td>
+        {c.questionCount}
+        <span className="small muted">（{c.confirmedCount}）</span>
+      </td>
+      <td>{c.answeredCount}</td>
+      <td>{c.correctCount}</td>
+      <td style={{ minWidth: 110 }}>
+        <div className="row">
+          <span className="small" style={{ width: 44 }}>
+            {formatPercent(c.correctRate)}
+          </span>
+          <div className="bar-track grow">
+            <div
+              className="bar-fill"
+              style={{
+                width: `${c.correctRate === null ? 0 : Math.round(c.correctRate * 100)}%`,
+                background: c.correctRate !== null && c.correctRate < 0.6 ? 'var(--danger)' : undefined,
+              }}
+            />
+          </div>
+        </div>
+      </td>
+      <td>{c.wrongCount > 0 ? <span className="badge badge-red">{c.wrongCount}</span> : <span className="muted small">0</span>}</td>
+    </>
+  );
 
   return (
     <div className="page">
@@ -84,13 +140,14 @@ export default function StatsPage() {
           <div className="small muted">还没有错题。做错的题会自动进入错题集。</div>
         ) : (
           stats.topWrongChapters.map((c, i) => (
-            <div key={c.chapterId} className="row" style={{ marginBottom: 8 }}>
+            <div key={c.chapterId} className="row stat-top-row" style={{ marginBottom: 8 }}>
               <span className="small muted" style={{ width: 20 }}>
                 {i + 1}
               </span>
-              <span className="grow tree-label" title={`${c.subjectName} / ${c.chapterTitle}`}>
-                {c.subjectName} · {c.chapterTitle}
-              </span>
+              <div className="grow">
+                <div className="tree-label">{c.chapterTitle}</div>
+                <div className="small muted">{scopePath(c)}</div>
+              </div>
               <div className="bar-track" style={{ width: 120 }}>
                 <div className="bar-fill red" style={{ width: `${Math.round((c.wrongCount / maxWrong) * 100)}%` }} />
               </div>
@@ -104,7 +161,12 @@ export default function StatsPage() {
 
       <div className="card">
         <div className="card-title">
-          <span>章节明细</span>
+          <span className="row" style={{ gap: 8 }}>
+            <span>章节明细</span>
+            <span className="small muted" style={{ fontWeight: 400 }}>
+              {sortByWrong ? '按错题数排序（每行标注 学科 / 平台 / 科目）' : `按目录分组：${groups.length} 个科目`}
+            </span>
+          </span>
           <button type="button" className="btn btn-sm" onClick={() => setSortByWrong((v) => !v)}>
             {sortByWrong ? '按目录顺序' : '按错题数排序'}
           </button>
@@ -112,10 +174,10 @@ export default function StatsPage() {
         {chapters.length === 0 ? (
           <div className="small muted">还没有章节与作答数据。</div>
         ) : (
-          <table className="table">
+          <table className="table stat-table">
             <thead>
               <tr>
-                <th>科目 / 章节</th>
+                <th>目录 / 章节</th>
                 <th>题目（已确认）</th>
                 <th>已做</th>
                 <th>正确</th>
@@ -124,34 +186,42 @@ export default function StatsPage() {
               </tr>
             </thead>
             <tbody>
-              {chapters.map((c) => (
-                <tr key={c.chapterId}>
-                  <td>
-                    <div>{c.chapterTitle}</div>
-                    <div className="small muted">{c.subjectName}</div>
-                  </td>
-                  <td>
-                    {c.questionCount}
-                    <span className="small muted">（{c.confirmedCount}）</span>
-                  </td>
-                  <td>{c.answeredCount}</td>
-                  <td>{c.correctCount}</td>
-                  <td style={{ minWidth: 110 }}>
-                    <div className="row">
-                      <span className="small" style={{ width: 44 }}>
-                        {formatPercent(c.correctRate)}
-                      </span>
-                      <div className="bar-track grow">
-                        <div
-                          className="bar-fill"
-                          style={{ width: `${c.correctRate === null ? 0 : Math.round(c.correctRate * 100)}%`, background: c.correctRate !== null && c.correctRate < 0.6 ? 'var(--danger)' : undefined }}
-                        />
-                      </div>
-                    </div>
-                  </td>
-                  <td>{c.wrongCount > 0 ? <span className="badge badge-red">{c.wrongCount}</span> : <span className="muted small">0</span>}</td>
-                </tr>
-              ))}
+              {sortByWrong
+                ? chapters.map((c) => (
+                    <tr key={c.chapterId}>
+                      <td>
+                        <div className="stat-chapter-title">{c.chapterTitle}</div>
+                        <div className="small muted">{scopePath(c)}</div>
+                      </td>
+                      {statCells(c)}
+                    </tr>
+                  ))
+                : groups.map((g) => {
+                    const answered = g.chapters.reduce((n, c) => n + c.answeredCount, 0);
+                    const wrong = g.chapters.reduce((n, c) => n + c.wrongCount, 0);
+                    return (
+                      <Fragment key={g.key}>
+                        <tr className="stat-group-row">
+                          <td colSpan={6}>
+                            <div className="row row-wrap">
+                              <span className="stat-group-title">{g.path}</span>
+                              <span className="small muted">
+                                {g.chapters.length} 章 · 已做 {answered} 题{wrong > 0 ? ` · 错题 ${wrong}` : ''}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                        {g.chapters.map((c) => (
+                          <tr key={c.chapterId}>
+                            <td>
+                              <div className="stat-chapter-title">{c.chapterTitle}</div>
+                            </td>
+                            {statCells(c)}
+                          </tr>
+                        ))}
+                      </Fragment>
+                    );
+                  })}
             </tbody>
           </table>
         )}

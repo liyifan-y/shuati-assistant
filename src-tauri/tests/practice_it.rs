@@ -238,6 +238,12 @@ async fn wrong_only_pool_resolution_tags_and_search_and_stats() {
     assert_eq!(chapter_stat.confirmed_count, 6);
     assert_eq!(chapter_stat.wrong_count, 3);
     assert!(chapter_stat.correct_rate.is_some());
+    // 统计条目带四级目录定位，统计页据此分组/标注属于哪个学科、平台、科目
+    assert_eq!(chapter_stat.discipline_name, "注册会计师");
+    assert_eq!(chapter_stat.platform_name, "斯尔");
+    assert_eq!(chapter_stat.subject_name, "会计");
+    assert!(!chapter_stat.discipline_id.is_empty());
+    assert!(!chapter_stat.platform_id.is_empty());
     assert!(!stats.top_wrong_chapters.is_empty());
     assert_eq!(stats.top_wrong_chapters[0].chapter_id, ch);
 }

@@ -1199,6 +1199,36 @@ h4 {
   background: var(--danger);
 }
 
+/* 统计 · 章节明细：按 学科 / 平台 / 科目 分组，组标题行把不同科目的章节区分开 */
+.stat-group-row td {
+  background: var(--surface-2);
+  padding: 7px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.stat-table tbody tr.stat-group-row:first-child td {
+  border-top: 0;
+}
+
+.stat-group-title {
+  font-weight: 700;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.stat-chapter-title {
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.stat-table td .small.muted {
+  line-height: 1.45;
+}
+
+.stat-top-row {
+  align-items: center;
+}
+
 /* ---------- modal ---------- */
 .modal-mask {
   position: fixed;
