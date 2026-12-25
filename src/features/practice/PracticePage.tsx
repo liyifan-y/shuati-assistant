@@ -73,6 +73,7 @@ export default function PracticePage() {
   const [tag, setTag] = useState<QuestionTag>('important');
   const [count, setCount] = useState(20);
   const [sessions, setSessions] = useState<SessionDto[]>([]);
+  const [showAbandoned, setShowAbandoned] = useState(false);
   const [starting, setStarting] = useState(false);
   const [session, setSession] = useState<SessionDto | null>(null);
   const [current, setCurrent] = useState<QuestionDto | null>(null);
@@ -253,6 +254,17 @@ export default function PracticePage() {
     }
   };
 
+  const removeSession = async (s: SessionDto) => {
+    if (!window.confirm('删除这条练习记录？该次作答明细会一并删除（不影响题目和错题集）')) return;
+    try {
+      await call('delete_practice_session', { sessionId: s.id });
+      await loadSessions();
+      toast('已删除练习记录', 'info');
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    }
+  };
+
   const viewQuestion = review ? review.question : current;
   const viewResult = review ? review.grade : result;
   const viewMeta = review ? review.meta : meta;
@@ -334,11 +346,59 @@ export default function PracticePage() {
     [session, current, submitting, toast],
   );
 
+  /** 跳到答题卡里的某道「未作答」题目直接作答/查看（不要求按顺序，也不必先提交当前题） */
+  const switchToQuestion = useCallback(
+    async (item: SheetItemDto) => {
+      if (!session || reviewLoading) return;
+      setReviewLoading(true);
+      try {
+        const [q, m] = await Promise.all([
+          call('get_question', { questionId: item.questionId }),
+          call('get_question_meta', { questionId: item.questionId }),
+        ]);
+        setReview(null);
+        setCurrent(q);
+        setMeta(m);
+        setSelected([]);
+        setSubjectiveText('');
+        setRevealed(false);
+        setResult(null);
+        setExhausted(false);
+        setAttempts(null);
+      } catch (e) {
+        toast(errorMessage(e), 'error');
+      } finally {
+        setReviewLoading(false);
+      }
+    },
+    [session, reviewLoading, toast],
+  );
+
+  /** 从 index 之后找下一道未作答的题（到末尾则从头找；都答完返回 null） */
+  const nextUnansweredAfter = useCallback(
+    (index: number): SheetItemDto | null => {
+      for (let i = index + 1; i < sheet.length; i += 1) {
+        if (!sheet[i].answered) return sheet[i];
+      }
+      for (let i = 0; i < sheet.length; i += 1) {
+        if (!sheet[i].answered) return sheet[i];
+      }
+      return null;
+    },
+    [sheet],
+  );
+
   const goNext = useCallback(async () => {
     if (!session || !current || !resultRef.current) return;
+    const idx = sheet.findIndex((s) => s.questionId === current.id);
+    const next = nextUnansweredAfter(idx);
+    if (next && next.questionId !== current.id) {
+      await switchToQuestion(next);
+      return;
+    }
     await loadNext(session.id);
     await loadSessions();
-  }, [session, current]);
+  }, [session, current, sheet, nextUnansweredAfter, switchToQuestion]);
 
   const openReview = useCallback(
     async (item: SheetItemDto) => {
@@ -375,6 +435,24 @@ export default function PracticePage() {
     [session, current, result, review, reviewLoading, toast],
   );
 
+  /** 答题卡点击：已答 → 只读回看；未答 → 直接切过去作答/查看（当前题则从回看返回） */
+  const jumpToItem = useCallback(
+    (item: SheetItemDto) => {
+      if (!session || reviewLoading) return;
+      if (item.answered) {
+        void openReview(item);
+        return;
+      }
+      if (current && current.id === item.questionId) {
+        setReview(null);
+        return;
+      }
+      if (session.status !== 'active') return;
+      void switchToQuestion(item);
+    },
+    [session, reviewLoading, current, openReview, switchToQuestion],
+  );
+
   const toggleTag = async (t: QuestionTag) => {
     const q = viewQuestion;
     if (!q) return;
@@ -404,7 +482,7 @@ export default function PracticePage() {
     }
   };
 
-  // 答题卡导航：按会话顺序在已作答题之间前后翻阅
+  // 答题卡导航：作答中可切到任意题（未答→作答，已答→回看）；回看模式在已作答题之间前后翻阅
   const anchorSheetIndex = (() => {
     if (review) return sheet.findIndex((s) => s.questionId === review.question.id);
     if (current) return sheet.findIndex((s) => s.questionId === current.id);
@@ -413,12 +491,39 @@ export default function PracticePage() {
 
   const goPrev = () => {
     if (reviewLoading) return;
+    if (!review && current) {
+      // 作答中：回到上一道题（未答的切过去继续作答，已答的进入只读回看）
+      for (let i = anchorSheetIndex - 1; i >= 0; i -= 1) {
+        const it = sheet[i];
+        if (!it || it.questionId === current.id) continue;
+        if (it.answered) void openReview(it);
+        else void switchToQuestion(it);
+        return;
+      }
+      return;
+    }
     for (let i = anchorSheetIndex - 1; i >= 0; i -= 1) {
       if (sheet[i]?.answered) {
         void openReview(sheet[i]);
         return;
       }
     }
+  };
+
+  // 当前题还没提交时：可跳过本题去看下一道未作答的题（绕回前面未做的题）
+  const nextUnanswered = (() => {
+    if (!current || result) return null;
+    for (let i = anchorSheetIndex + 1; i < sheet.length; i += 1) {
+      if (!sheet[i].answered && sheet[i].questionId !== current.id) return sheet[i];
+    }
+    for (let i = 0; i < anchorSheetIndex; i += 1) {
+      if (!sheet[i].answered) return sheet[i];
+    }
+    return null;
+  })();
+
+  const skipCurrent = () => {
+    if (nextUnanswered) void switchToQuestion(nextUnanswered);
   };
 
   const nextAnsweredItem = (() => {
@@ -440,6 +545,7 @@ export default function PracticePage() {
   };
 
   const hasPrevAnswered = sheet.some((s, i) => i < anchorSheetIndex && s.answered);
+  const hasPrevItem = review ? hasPrevAnswered : sheet.some((_, i) => i < anchorSheetIndex);
   const canGoForward = review !== null && (nextAnsweredItem !== null || current !== null);
 
   // 键盘操作：数字键选选项、Enter 提交/下一题、← → 在已答题间回看/回当前题
@@ -477,9 +583,17 @@ export default function PracticePage() {
         e.preventDefault();
         goPrev();
       } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        if (review) goForward();
-        else if (res && !viewingHistory && isChoiceKind(q.kind)) void goNext();
+        if (review) {
+          e.preventDefault();
+          goForward();
+        } else if (res && !viewingHistory && isChoiceKind(q.kind)) {
+          e.preventDefault();
+          void goNext();
+        } else if (!res && !viewingHistory) {
+          // 未提交当前题时，→ 也可跳到下一道未作答的题
+          e.preventDefault();
+          skipCurrent();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -496,6 +610,10 @@ export default function PracticePage() {
       toast(errorMessage(e), 'error');
     }
   };
+
+  const abandonedCount = sessions.filter((s) => s.status === 'abandoned').length;
+  /** 默认不展示已放弃的记录（勾选「显示已放弃」才展示；展示后也可删除） */
+  const visibleSessions = showAbandoned ? sessions : sessions.filter((s) => s.status !== 'abandoned');
 
   if (!session) {
     return (
@@ -546,26 +664,44 @@ export default function PracticePage() {
             </button>
             {chapterOptions.length === 0 && (
               <div className="banner banner-warn mt-12">
-                还没有题目。请先在题库页新建章节并上传题目与答案 PDF，助手解析入库后即可刷题。
+                还没有题目。请先在题库页新建章节并上传题目与答案文件（PDF / Word），助手解析入库后即可刷题。
                 <button type="button" className="btn btn-sm" onClick={() => setView('catalog')}>
                   去题库
                 </button>
               </div>
             )}
             <div className="small muted mt-12">
-              快捷键：<span className="kbd">1</span>~<span className="kbd">4</span> 选择选项，<span className="kbd">Enter</span> 提交 / 下一题，<span className="kbd">←</span> <span className="kbd">→</span> 回看已答题目。
+              快捷键：<span className="kbd">1</span>~<span className="kbd">4</span> 选择选项，<span className="kbd">Enter</span> 提交 / 下一题，<span className="kbd">←</span> 上一题，<span className="kbd">→</span> 跳过本题 / 回看已答题目；也可以直接点右侧答题卡任意题号切换。
             </div>
           </div>
 
           <div className="card">
             <div className="card-title">
               <span>练习记录</span>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadSessions()}>
-                刷新
-              </button>
+              <span className="row" style={{ gap: 8 }}>
+                {abandonedCount > 0 && (
+                  <label className="checkbox small" style={{ margin: 0, fontWeight: 400 }} title="默认隐藏已放弃的记录；勾选后可查看或删除">
+                    <input
+                      type="checkbox"
+                      checked={showAbandoned}
+                      onChange={(e) => setShowAbandoned(e.target.checked)}
+                      aria-label="显示已放弃"
+                    />
+                    显示已放弃（{abandonedCount}）
+                  </label>
+                )}
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadSessions()}>
+                  刷新
+                </button>
+              </span>
             </div>
             {sessions.length === 0 && <div className="small muted">还没有练习记录。</div>}
-            {sessions.length > 0 && (
+            {sessions.length > 0 && visibleSessions.length === 0 && (
+              <div className="small muted">
+                没有进行中或已完成的练习记录；已放弃的 {abandonedCount} 条已隐藏（勾选上方「显示已放弃」可查看或删除）。
+              </div>
+            )}
+            {visibleSessions.length > 0 && (
               <table className="table session-table">
                 <thead>
                   <tr>
@@ -579,7 +715,7 @@ export default function PracticePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sessions.map((s) => {
+                  {visibleSessions.map((s) => {
                     const scope = sessionScope(s, tree);
                     return (
                       <tr key={s.id}>
@@ -622,6 +758,11 @@ export default function PracticePage() {
                               }}
                             >
                               查看作答
+                            </button>
+                          )}
+                          {s.status !== 'active' && (
+                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void removeSession(s)}>
+                              删除
                             </button>
                           )}
                         </td>
@@ -971,9 +1112,20 @@ export default function PracticePage() {
                   </>
                 ) : (
                   <>
-                    <button type="button" className="btn" onClick={goPrev} disabled={!hasPrevAnswered || reviewLoading}>
+                    <button type="button" className="btn" onClick={goPrev} disabled={!hasPrevItem || reviewLoading}>
                       ← 上一题
                     </button>
+                    {!viewResult && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={skipCurrent}
+                        disabled={!nextUnanswered || reviewLoading}
+                        title="不提交本题，先切换到下一道未作答的题目"
+                      >
+                        跳过本题 →
+                      </button>
+                    )}
                     {viewResult && (
                       <button type="button" className="btn btn-primary btn-lg" onClick={() => void goNext()}>
                         {currentSheetIndex >= 0 && currentSheetIndex < sheet.length - 1 ? '下一题' : '完成练习'} <span className="kbd">Enter</span>
@@ -1006,7 +1158,7 @@ export default function PracticePage() {
               {answeredCount}/{sheet.length} · 对 {sheetCorrect}
             </span>
           </div>
-          <div className="sheet-sub small muted mb-8">点已答的题号即可回看题目、答案与解析。</div>
+          <div className="sheet-sub small muted mb-8">点任意题号：未答的可跳过去作答或查看，已答的可回看答案与解析（不用等当前题提交）。</div>
           <div className="sheet-grid">
             {sheet.map((item, i) => {
               const isViewing = review !== null && review.question.id === item.questionId;
@@ -1020,14 +1172,15 @@ export default function PracticePage() {
               const stateText = !isAnswered
                 ? '未作答'
                 : `${isSubjectiveKind(item.kind) ? '自评' : ''}${item.isCorrect ? '正确' : '错误'}，点击回看`;
+              const hintText = !isAnswered ? (isCurrent ? '当前题' : '点击切到该题作答/查看') : '点击回看';
               return (
                 <button
                   key={item.questionId}
                   type="button"
                   className={cls}
-                  onClick={() => void openReview(item)}
-                  disabled={!isAnswered || reviewLoading}
-                  title={`第 ${i + 1} 题 · 题 ${item.displayNo} · ${KIND_LABELS[item.kind]} · ${stateText}`}
+                  onClick={() => jumpToItem(item)}
+                  disabled={reviewLoading}
+                  title={`第 ${i + 1} 题 · 题 ${item.displayNo} · ${KIND_LABELS[item.kind]} · ${stateText} · ${hintText}`}
                   aria-label={`答题卡第 ${i + 1} 题，题 ${item.displayNo}，${KIND_LABELS[item.kind]}，${stateText}${isCurrent ? '，当前题' : ''}`}
                   aria-current={isCurrent || isViewing ? 'true' : undefined}
                 >

@@ -1,7 +1,7 @@
 import { render, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
-import { AppContext, findChapterInTree, findMaterialInTree, type AppContextValue } from '../src/app/AppContext';
+import { AppContext, emptyCatalogTreeUi, findChapterInTree, findMaterialInTree, type AppContextValue } from '../src/app/AppContext';
 import type { CatalogueTree, ChapterNode, MaterialNode } from '../src/shared/contracts/domain';
 
 export function sampleTree(): CatalogueTree {
@@ -112,6 +112,8 @@ export function makeAppValue(tree: CatalogueTree | null = sampleTree(), override
     tree,
     treeError: null,
     reloadTree: vi.fn(async () => undefined),
+    catalogUi: emptyCatalogTreeUi(),
+    saveCatalogUi: vi.fn(),
     toasts: [],
     toast: vi.fn(),
     dismissToast: vi.fn(),

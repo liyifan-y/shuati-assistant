@@ -76,10 +76,11 @@ interface ServerState {
   index: number;
   attempts: Record<string, AttemptState>;
   wrong: { status: 'none' | 'active' | 'mastered' | 'removed'; count: number };
+  deletedSessions: string[];
 }
 
 function setupServer(opts: { sessions?: SessionDto[] } = {}): ServerState {
-  const state: ServerState = { index: 0, attempts: {}, wrong: { status: 'none', count: 0 } };
+  const state: ServerState = { index: 0, attempts: {}, wrong: { status: 'none', count: 0 }, deletedSessions: [] };
   let lastFilter: SessionDto['filter'] = {};
   const session = (over: Partial<SessionDto> = {}): SessionDto => {
     const attempts = Object.values(state.attempts);
@@ -121,6 +122,9 @@ function setupServer(opts: { sessions?: SessionDto[] } = {}): ServerState {
         return { defaultMode: 'practice', defaultPracticeCount: 20 } as never;
       case 'list_sessions':
         return (opts.sessions ?? []) as never;
+      case 'delete_practice_session':
+        state.deletedSessions.push(args?.sessionId as string);
+        return null as never;
       case 'start_practice':
         state.index = 0;
         lastFilter = args?.filter ?? {};
@@ -203,9 +207,10 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
     expect(screen.getByText(/注册会计师 \/ 斯尔 \/ 会计 \//)).toBeInTheDocument();
     expect(screen.getByText('第一章 会计概述', { selector: '.session-scope-inline strong' })).toBeInTheDocument();
     expect(screen.getByText('答题卡')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，未作答，当前题/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /答题卡第 2 题，题 1\.4，多选题，未作答/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，未作答/ })).toBeDisabled();
+    // 未作答的题号也可点击（未提交当前题也能直接切过去查看/作答）
+    expect(screen.getByRole('button', { name: /答题卡第 1 题，题 1\.1，单选题，未作答，当前题/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /答题卡第 2 题，题 1\.4，多选题，未作答/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，未作答/ })).toBeEnabled();
 
     // 数字键 2 → 选中 B，Enter 提交
     fireEvent.keyDown(window, { key: '2' });
@@ -342,7 +347,7 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
       id,
       mode: 'practice',
       filter,
-      status: 'abandoned',
+      status: 'completed',
       currentIndex: 0,
       totalQuestions: 10,
       answeredCount: 0,
@@ -357,6 +362,7 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
         makeSession('sa', { chapterId: 'ch1', includePending: false }, { status: 'active', finishedAt: null }),
         makeSession('sb', { chapterId: 'ch-gone', includePending: false }),
         makeSession('sc', { includePending: false }, { mode: 'random' }),
+        makeSession('sd', { chapterId: 'ch1', includePending: false }, { status: 'abandoned' }),
       ],
     });
     renderWithApp(<PracticePage />, makeAppValue());
@@ -371,5 +377,62 @@ describe('PracticePage（刷题 + 答题卡 + 主观题）', () => {
     expect(withinTable.getByText('（原章节已删除）')).toBeInTheDocument();
     // 未限定章节（如随机/错题全库）：显示「全部章节」
     expect(withinTable.getByText('全部章节')).toBeInTheDocument();
+    // 默认隐藏已放弃的记录；勾选「显示已放弃」后才出现
+    expect(withinTable.queryByText('已放弃')).toBeNull();
+    expect(withinTable.getAllByRole('row')).toHaveLength(4); // 表头 + 3 条（进行中 + 已完成×2）
+    await userEvent.click(screen.getByLabelText('显示已放弃'));
+    expect(withinTable.getByText('已放弃')).toBeInTheDocument();
+    expect(withinTable.getAllByRole('row')).toHaveLength(5);
+  });
+
+  it('练习记录可删除：确认后调用 delete_practice_session 并刷新列表', async () => {
+    const base: SessionDto = {
+      id: 's-old',
+      mode: 'practice',
+      filter: { chapterId: 'ch1', includePending: false },
+      status: 'completed',
+      currentIndex: 0,
+      totalQuestions: 10,
+      answeredCount: 10,
+      correctCount: 8,
+      createdAt: '2026-12-25T09:27:36.248Z',
+      updatedAt: '2026-12-25T09:27:36.248Z',
+      finishedAt: '2026-12-25T09:28:00.000Z',
+    };
+    const state = setupServer({ sessions: [base] });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderWithApp(<PracticePage />, makeAppValue());
+    await screen.findByText('开始练习');
+    await userEvent.click(await screen.findByRole('button', { name: '删除' }));
+    await waitFor(() => expect(callMock).toHaveBeenCalledWith('delete_practice_session', { sessionId: 's-old' }));
+    expect(state.deletedSessions).toEqual(['s-old']);
+    expect(confirmSpy).toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it('未提交当前题也可以切换其他题目：点答题卡未答题号跳过去看，跳过本题/上一题可切回', async () => {
+    setupServer();
+    renderWithApp(<PracticePage />, makeAppValue());
+    await userEvent.click(await screen.findByRole('button', { name: /开始 \/ 继续练习/ }));
+    expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
+
+    // 当前题（Q1）还没作答：直接点答题卡第 3 题（未作答）→ 切到 Q3 作答视图
+    await userEvent.click(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，未作答/ }));
+    expect(await screen.findByText(/甲公司对投资性房地产采用公允价值模式/)).toBeInTheDocument();
+    expect(screen.queryByText('回看已答题目（只读）')).toBeNull();
+    expect(screen.getByRole('button', { name: /答题卡第 3 题，题 1\.16，计算分析题，未作答/ })).toHaveAttribute('aria-current', 'true');
+
+    // 跳过本题：从 Q3 绕回第 1 题（未作答）
+    await userEvent.click(screen.getByRole('button', { name: '跳过本题 →' }));
+    expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
+
+    // 再点答题卡第 2 题（未作答）→ 切到 Q2；「← 上一题」回到 Q1
+    await userEvent.click(screen.getByRole('button', { name: /答题卡第 2 题，题 1\.4，多选题，未作答/ }));
+    expect(await screen.findByText(/属于会计要素的有/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '← 上一题' }));
+    expect(await screen.findByText(/属于会计基本假设的是/)).toBeInTheDocument();
+
+    // 全程没有提交任何答案
+    expect(callMock).not.toHaveBeenCalledWith('submit_answer', expect.anything());
   });
 });

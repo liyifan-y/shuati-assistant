@@ -193,7 +193,7 @@ export default function UploadPanel() {
   const pickPdf = async (kind: 'question' | 'answer') => {
     let picked: string | string[] | null = null;
     try {
-      picked = (await open({ multiple: false, filters: [{ name: 'PDF 文件', extensions: ['pdf'] }] })) as string | string[] | null;
+      picked = (await open({ multiple: false, filters: [{ name: 'PDF 或 Word 文件', extensions: ['pdf', 'docx', 'doc'] }] })) as string | string[] | null;
     } catch (e) {
       toast(`无法打开文件选择框：${errorMessage(e)}`, 'error');
       return;
@@ -247,11 +247,11 @@ export default function UploadPanel() {
       return;
     }
     if (!questionPath.trim()) {
-      toast('请先选择题目 PDF', 'error');
+      toast('请先选择题目文件（PDF 或 Word）', 'error');
       return;
     }
     if (!answerPath.trim()) {
-      toast('请先选择答案 PDF', 'error');
+      toast('请先选择答案文件（PDF 或 Word）', 'error');
       return;
     }
     setSubmitting(true);
@@ -293,7 +293,7 @@ export default function UploadPanel() {
   };
 
   const removeUpload = async (u: InboxUploadDto) => {
-    const tip = u.status === 'pending' ? '删除这条上传记录及收件箱里的 PDF？（不影响已入库题目）' : '删除这条上传记录（不影响已入库题目，收件箱原件将清理）？';
+    const tip = u.status === 'pending' ? '删除这条上传记录及收件箱里的文件？（不影响已入库题目）' : '删除这条上传记录（不影响已入库题目，收件箱原件将清理）？';
     if (!window.confirm(tip)) return;
     setBusyDelete(u.id);
     try {
@@ -320,7 +320,7 @@ export default function UploadPanel() {
         <div className="empty">
           <div className="empty-title">还没有科目</div>
           <div>先在左侧按 学科 → 平台 → 科目 → 章节 建好目录：点右上角「＋ 学科」，再在学科行点「＋平台」、平台行点「＋科目」。</div>
-          <div className="small muted mt-8">例如：注册会计师 → 斯尔 → 会计。选好科目即可上传题目 PDF 与答案 PDF（新科目可直接整本上传自动分章，已有科目的资料按章节上传）。</div>
+          <div className="small muted mt-8">例如：注册会计师 → 斯尔 → 会计。选好科目即可上传题目与答案文件（支持 PDF / Word；新科目可直接整本上传自动分章，已有科目的资料按章节上传）。</div>
         </div>
       </div>
     );
@@ -335,14 +335,14 @@ export default function UploadPanel() {
       ? wholeActive
         ? '整本科目（自动分章入库）'
         : '请选择要解析到哪一章'
-      : '选择科目与章节并上传 PDF';
+      : '选择科目与章节并上传题目与答案';
   const headingHint = selectedChapter
     ? selectedChapter.questionCount > 0
       ? `已有 ${selectedChapter.questionCount} 题（已确认 ${selectedChapter.confirmedCount}）· 页码 p.${selectedChapter.pageStart}–${selectedChapter.pageEnd}`
-      : '本章还没有题目：上传题目与答案 PDF 后，告诉助手解析入库。'
+      : '本章还没有题目：上传题目与答案文件后，告诉助手解析入库。'
     : targetSubject
       ? wholeActive
-        ? '该科目下暂无题目：上传整本题目与答案 PDF，助手会按 PDF 里的「第X章」自动拆章入库。'
+        ? '该科目下暂无题目：上传整本题目与答案文件（支持 PDF / Word），助手会按 PDF 里的「第X章」自动拆章入库。'
         : `该科目已有 ${targetSubject.questionCount} 题（${targetSubject.chapters.length} 章），请选择要解析到的具体章节；若整本资料是新科目，请先在左侧新建一个科目。`
       : '从左侧目录点选科目或章节，或在下方依次选择「目标科目」和「目标章节」。';
 
@@ -351,7 +351,7 @@ export default function UploadPanel() {
     : !targetReady
       ? '请选择目标章节'
       : !questionPath || !answerPath
-        ? '选好题目 PDF 和答案 PDF 后即可上传'
+        ? '选好题目文件和答案文件（PDF / Word）后即可上传'
         : wholeActive
           ? `将上传到：${crumb} / 整本科目（按「第X章」自动分章）`
           : `将上传到：${crumb} / ${selectedChapter?.title ?? ''}`;
@@ -438,13 +438,13 @@ export default function UploadPanel() {
 
         <div className="upload-file-row">
           <div className="grow">
-            <div className="field-label">题目 PDF（必需）</div>
+            <div className="field-label">题目文件（PDF / Word，必需）</div>
             <div className={`upload-file-name ${questionPath ? '' : 'muted'}`} title={questionPath || undefined}>
-              {questionPath ? baseName(questionPath) : '尚未选择题目册 PDF'}
+              {questionPath ? baseName(questionPath) : '尚未选择题目册 PDF / Word'}
             </div>
           </div>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => void pickPdf('question')} disabled={submitting}>
-            选择题目的 PDF
+            选择题目的文件
           </button>
           {questionPath && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuestionPath('')} disabled={submitting}>
@@ -455,13 +455,13 @@ export default function UploadPanel() {
 
         <div className="upload-file-row">
           <div className="grow">
-            <div className="field-label">答案 PDF（必需）</div>
+            <div className="field-label">答案文件（PDF / Word，必需）</div>
             <div className={`upload-file-name ${answerPath ? '' : 'muted'}`} title={answerPath || undefined}>
-              {answerPath ? baseName(answerPath) : '尚未选择答案册 PDF（含答案与解析）'}
+              {answerPath ? baseName(answerPath) : '尚未选择答案册 PDF / Word（含答案与解析）'}
             </div>
           </div>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => void pickPdf('answer')} disabled={submitting}>
-            选择答案的 PDF
+            选择答案的文件
           </button>
           {answerPath && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setAnswerPath('')} disabled={submitting}>
@@ -479,7 +479,7 @@ export default function UploadPanel() {
 
         <div className="banner banner-info mt-12 upload-hint">
           <div>
-            <strong>怎么入库：</strong>① 选科目 → ② 选章节（新科目可选「整本科目」，按 PDF 里的「第X章」自动分章）→ ③ 选题目、答案 PDF → ④ 点「上传到收件箱」 → ⑤ 对助手说「把收件箱里的资料解析入库」。
+            <strong>怎么入库：</strong>① 选科目 → ② 选章节（新科目可选「整本科目」，按 PDF 里的「第X章」自动分章）→ ③ 选题目、答案文件（PDF 或 Word）→ ④ 点「上传到收件箱」 → ⑤ 对助手说「把收件箱里的资料解析入库」。Word 文件由助手用本机 Word 转成 PDF 后解析。
             <br />
             助手解析完成后，这里的状态会变成「已入库」，左侧题目数自动更新；可以整本上传到新科目，也可以一章一个文件。
           </div>
@@ -503,7 +503,7 @@ export default function UploadPanel() {
           <div className="small muted">
             {wholeActive
               ? '还没有上传记录。整本科目上传后，占位章节「整本上传（待解析）」会显示在左侧科目下，等待解析时是「待解析」，入库后自动替换为按「第X章」拆好的章节。'
-              : '还没有上传记录。上传题目与答案 PDF 后会显示在这里，等待解析时是「待解析」，入库后是「已入库」。'}
+              : '还没有上传记录。上传题目与答案文件后会显示在这里，等待解析时是「待解析」，入库后是「已入库」。'}
           </div>
         )}
         {uploads.map((u) => (

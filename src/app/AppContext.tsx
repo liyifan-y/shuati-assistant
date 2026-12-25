@@ -34,6 +34,26 @@ export interface MaterialLocation {
   material: MaterialNode;
 }
 
+/**
+ * 题库目录树的展开/收起状态。放在 App 级别而不是 CatalogPage 内部，
+ * 这样切到「改题 / 刷题 / 统计 / 设置」再切回「题库」时，用户的折叠状态不会丢、不会被重新全部展开。
+ */
+export interface CatalogTreeUi {
+  initialized: boolean;
+  expandedDisciplines: Set<string>;
+  expandedPlatforms: Set<string>;
+  collapsedSubjects: Set<string>;
+}
+
+export function emptyCatalogTreeUi(): CatalogTreeUi {
+  return {
+    initialized: false,
+    expandedDisciplines: new Set<string>(),
+    expandedPlatforms: new Set<string>(),
+    collapsedSubjects: new Set<string>(),
+  };
+}
+
 export interface AppContextValue {
   view: ViewKey;
   setView: (v: ViewKey) => void;
@@ -47,6 +67,9 @@ export interface AppContextValue {
   tree: CatalogueTree | null;
   treeError: string | null;
   reloadTree: () => Promise<void>;
+  /** 题库目录的展开/收起状态（切模块保持） */
+  catalogUi: CatalogTreeUi;
+  saveCatalogUi: (ui: CatalogTreeUi) => void;
   toasts: Toast[];
   toast: (message: string, kind?: Toast['kind']) => void;
   dismissToast: (id: number) => void;
@@ -134,7 +157,12 @@ export function useAppState(): AppContextValue {
   const [materialId, setMaterialId] = useState<string | null>(null);
   const [tree, setTree] = useState<CatalogueTree | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
+  const [catalogUi, setCatalogUi] = useState<CatalogTreeUi>(() => emptyCatalogTreeUi());
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const saveCatalogUi = useCallback((ui: CatalogTreeUi) => {
+    setCatalogUi(ui);
+  }, []);
 
   const toast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -192,6 +220,8 @@ export function useAppState(): AppContextValue {
       tree,
       treeError,
       reloadTree,
+      catalogUi,
+      saveCatalogUi,
       toasts,
       toast,
       dismissToast,
@@ -199,7 +229,7 @@ export function useAppState(): AppContextValue {
       findMaterial,
       findSource,
     }),
-    [view, subjectId, chapterId, materialId, tree, treeError, reloadTree, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
+    [view, subjectId, chapterId, materialId, tree, treeError, reloadTree, catalogUi, saveCatalogUi, toasts, toast, dismissToast, findChapter, findMaterial, findSource],
   );
 }
 

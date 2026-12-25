@@ -87,6 +87,15 @@ pub fn list_sessions(conn: &Connection, limit: i64) -> AppResult<Vec<SessionRow>
     Ok(rows)
 }
 
+/// 删除一条练习记录；该会话的作答明细随外键 ON DELETE CASCADE 一并删除（不影响题目与错题集状态）。
+pub fn delete_session(conn: &Connection, id: &str) -> AppResult<()> {
+    let n = conn.execute("DELETE FROM practice_sessions WHERE id = ?1", params![id])?;
+    if n == 0 {
+        return Err(AppError::not_found("练习记录"));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 作答
 // ---------------------------------------------------------------------------

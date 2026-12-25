@@ -176,12 +176,12 @@ describe('题库页真实状态闭环：目录选科目/章节 ↔ 上传对话�
     expect(chapterSelect.value).toBe('__whole__');
     expect(within(chapterSelect).getByRole('option', { name: '整本科目（按 PDF 里的「第X章」自动分章入库）' })).toBeInTheDocument();
     expect(screen.getByText('整本科目（自动分章入库）')).toBeInTheDocument();
-    expect(screen.getByText(/该科目下暂无题目：上传整本题目与答案 PDF/)).toBeInTheDocument();
+    expect(screen.getByText(/该科目下暂无题目：上传整本题目与答案文件/)).toBeInTheDocument();
 
     const uploadBtn = screen.getByRole('button', { name: '上传到收件箱' }) as HTMLButtonElement;
     expect(uploadBtn).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: '选择题目的 PDF' }));
-    await userEvent.click(screen.getByRole('button', { name: '选择答案的 PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择题目的文件' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择答案的文件' }));
     expect(screen.getByText(/将上传到：注册会计师 \/ 斯尔 \/ 审计 \/ 整本科目（按「第X章」自动分章）/)).toBeInTheDocument();
     expect(uploadBtn).toBeEnabled();
 
@@ -219,8 +219,8 @@ describe('题库页真实状态闭环：目录选科目/章节 ↔ 上传对话�
     await userEvent.selectOptions(subjectSelect, 's3'); // 税法已有题
     await waitFor(() => expect(subjectSelect.value).toBe('s3'));
     expect(within(chapterSelect).queryByRole('option', { name: /整本科目/ })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '选择题目的 PDF' }));
-    await userEvent.click(screen.getByRole('button', { name: '选择答案的 PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择题目的文件' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择答案的文件' }));
     const uploadBtn = screen.getByRole('button', { name: '上传到收件箱' }) as HTMLButtonElement;
     // 未选章节时不能上传，并提示选择目标章节
     expect(uploadBtn).toBeDisabled();

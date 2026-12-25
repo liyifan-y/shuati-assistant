@@ -46,10 +46,10 @@ fn get_upload(conn: &Connection, id: &str) -> AppResult<Option<InboxUploadDto>> 
     Ok(conn.query_row(&sql, params![id], row_to_dto).optional()?)
 }
 
-fn validate_pdf_path(path: &str, label: &str) -> AppResult<std::path::PathBuf> {
+fn validate_document_path(path: &str, label: &str) -> AppResult<std::path::PathBuf> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
-        return Err(AppError::validation(format!("请选择{label} PDF 文件")));
+        return Err(AppError::validation(format!("请选择{label}文件（PDF 或 Word）")));
     }
     let p = std::path::PathBuf::from(trimmed);
     let meta = std::fs::metadata(&p).map_err(|_| AppError::new("file_not_found", format!("找不到{label}文件，请检查路径")))?;
@@ -60,8 +60,11 @@ fn validate_pdf_path(path: &str, label: &str) -> AppResult<std::path::PathBuf> {
         return Err(AppError::validation(format!("{label}文件为空")));
     }
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if ext != "pdf" {
-        return Err(AppError::new("unsupported_file", format!("{label}目前仅支持 PDF 文件（.pdf）")));
+    if !matches!(ext.as_str(), "pdf" | "docx" | "doc") {
+        return Err(AppError::new(
+            "unsupported_file",
+            format!("{label}仅支持 PDF 或 Word 文件（.pdf / .docx / .doc）"),
+        ));
     }
     Ok(p)
 }
@@ -73,7 +76,7 @@ fn copy_into_inbox(src: &Path, data_root: &Path, upload_id: &str, prefix: &str, 
     let safe = sanitize_file_name(original_name);
     let rel = format!("{dir_rel}/{prefix}_{safe}");
     let dest = data_root.join(&rel);
-    std::fs::copy(src, &dest).map_err(|_| AppError::io("复制 PDF 到收件箱失败"))?;
+    std::fs::copy(src, &dest).map_err(|_| AppError::io("复制文件到收件箱失败"))?;
     let size = std::fs::metadata(&dest).map(|m| m.len() as i64).unwrap_or(0);
     Ok((rel, size))
 }
@@ -87,11 +90,11 @@ pub fn submit_inbox_upload(
     note: Option<&str>,
 ) -> AppResult<InboxUploadDto> {
     let chapter = ctx.with_db(|conn| catalog_repo::require_chapter(conn, chapter_id))?;
-    let q_path = validate_pdf_path(question_path, "题目")?;
+    let q_path = validate_document_path(question_path, "题目")?;
     let q_name = q_path.file_name().and_then(|n| n.to_str()).unwrap_or("question.pdf").to_string();
     let a = match answer_path.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         Some(p) => {
-            let path = validate_pdf_path(p, "答案")?;
+            let path = validate_document_path(p, "答案")?;
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("answer.pdf").to_string();
             Some((path, name))
         }

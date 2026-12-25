@@ -4,29 +4,77 @@ import { call, errorMessage } from '../../shared/api';
 import type { ChapterStatDto, StatsDto } from '../../shared/contracts/domain';
 import { formatPercent } from '../../shared/format';
 
-interface ChapterGroup {
+interface StatSubjectGroup {
   key: string;
-  path: string;
+  subjectName: string;
   chapters: ChapterStatDto[];
 }
 
-/** 章节所属目录：学科 / 平台 / 科目（老数据或测试数据缺字段时自动跳过空值） */
-function scopePath(c: ChapterStatDto): string {
-  const parts = [c.disciplineName, c.platformName, c.subjectName].filter((x) => !!x && x.trim().length > 0);
-  return parts.join(' / ');
+interface StatPlatformGroup {
+  key: string;
+  platformName: string;
+  subjects: StatSubjectGroup[];
 }
 
-/** 按后端返回的目录顺序（学科 → 平台 → 科目）把相邻同目录的章节归为一组 */
-function groupByDirectory(chapters: ChapterStatDto[]): ChapterGroup[] {
-  const groups: ChapterGroup[] = [];
+interface StatDisciplineGroup {
+  key: string;
+  disciplineName: string;
+  platforms: StatPlatformGroup[];
+}
+
+/** 章节所属目录：学科 / 平台 / 科目（按层级配色；缺字段的老数据自动跳过） */
+function ScopePath({ c }: { c: ChapterStatDto }) {
+  const parts = [c.disciplineName, c.platformName, c.subjectName].filter((x) => !!x && x.trim().length > 0);
+  if (parts.length === 0) return null;
+  return (
+    <span className="scope-path">
+      {parts.map((p, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' / '}
+          <span className={`level-color-${i + 1}`}>{p}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** 按后端返回的目录顺序（学科 → 平台 → 科目）把章节整理成三级分组 */
+function groupHierarchy(chapters: ChapterStatDto[]): StatDisciplineGroup[] {
+  const discs: StatDisciplineGroup[] = [];
   for (const c of chapters) {
-    const path = scopePath(c);
-    const key = `${c.disciplineId ?? ''}|${c.platformId ?? ''}|${path}`;
-    const last = groups[groups.length - 1];
-    if (last && last.key === key) last.chapters.push(c);
-    else groups.push({ key, path: path || c.subjectName || '未分类', chapters: [c] });
+    const dKey = `${c.disciplineId ?? ''}|${c.disciplineName ?? ''}`;
+    let d = discs.find((x) => x.key === dKey);
+    if (!d) {
+      d = { key: dKey, disciplineName: c.disciplineName || '未分类学科', platforms: [] };
+      discs.push(d);
+    }
+    const pKey = `${c.platformId ?? ''}|${c.platformName ?? ''}`;
+    let p = d.platforms.find((x) => x.key === pKey);
+    if (!p) {
+      p = { key: pKey, platformName: c.platformName || '未分类平台', subjects: [] };
+      d.platforms.push(p);
+    }
+    const sKey = `${c.subjectName ?? ''}`;
+    let s = p.subjects.find((x) => x.key === sKey);
+    if (!s) {
+      s = { key: sKey, subjectName: c.subjectName || '未分类科目', chapters: [] };
+      p.subjects.push(s);
+    }
+    s.chapters.push(c);
   }
-  return groups;
+  return discs;
+}
+
+function tally(chapters: ChapterStatDto[]): { answered: number; wrong: number } {
+  return {
+    answered: chapters.reduce((n, c) => n + c.answeredCount, 0),
+    wrong: chapters.reduce((n, c) => n + c.wrongCount, 0),
+  };
+}
+
+function summaryText(chapters: ChapterStatDto[], unit: string): string {
+  const t = tally(chapters);
+  return `${unit} · 已做 ${t.answered} 题${t.wrong > 0 ? ` · 错题 ${t.wrong}` : ''}`;
 }
 
 export default function StatsPage() {
@@ -50,7 +98,16 @@ export default function StatsPage() {
     void load();
   }, [load]);
 
-  const groups = useMemo(() => (stats ? groupByDirectory(stats.chapters) : []), [stats]);
+  const groups = useMemo(() => (stats ? groupHierarchy(stats.chapters) : []), [stats]);
+  const groupSummary = useMemo(() => {
+    let platforms = 0;
+    let subjects = 0;
+    for (const d of groups) {
+      platforms += d.platforms.length;
+      for (const p of d.platforms) subjects += p.subjects.length;
+    }
+    return { disciplines: groups.length, platforms, subjects };
+  }, [groups]);
 
   if (!stats) {
     return (
@@ -69,7 +126,7 @@ export default function StatsPage() {
   const chapters: ChapterStatDto[] = sortByWrong ? [...stats.chapters].sort((a, b) => b.wrongCount - a.wrongCount) : stats.chapters;
   const maxWrong = Math.max(1, ...stats.chapters.map((c) => c.wrongCount));
 
-  /** 章节明细每行的统计列（目录顺序分组 / 按错题数排序两种视图共用） */
+  /** 章节明细每行的统计列（分级视图 / 按错题数排序两种视图共用） */
   const statCells = (c: ChapterStatDto) => (
     <>
       <td>
@@ -146,7 +203,9 @@ export default function StatsPage() {
               </span>
               <div className="grow">
                 <div className="tree-label">{c.chapterTitle}</div>
-                <div className="small muted">{scopePath(c)}</div>
+                <div className="small muted">
+                  <ScopePath c={c} />
+                </div>
               </div>
               <div className="bar-track" style={{ width: 120 }}>
                 <div className="bar-fill red" style={{ width: `${Math.round((c.wrongCount / maxWrong) * 100)}%` }} />
@@ -164,11 +223,13 @@ export default function StatsPage() {
           <span className="row" style={{ gap: 8 }}>
             <span>章节明细</span>
             <span className="small muted" style={{ fontWeight: 400 }}>
-              {sortByWrong ? '按错题数排序（每行标注 学科 / 平台 / 科目）' : `按目录分组：${groups.length} 个科目`}
+              {sortByWrong
+                ? '按错题数排序（每行标注 学科 / 平台 / 科目）'
+                : `按 一级学科 / 二级平台 / 三级科目 分级：${groupSummary.disciplines} 学科 · ${groupSummary.platforms} 平台 · ${groupSummary.subjects} 科目`}
             </span>
           </span>
           <button type="button" className="btn btn-sm" onClick={() => setSortByWrong((v) => !v)}>
-            {sortByWrong ? '按目录顺序' : '按错题数排序'}
+            {sortByWrong ? '按目录层级' : '按错题数排序'}
           </button>
         </div>
         {chapters.length === 0 ? (
@@ -191,34 +252,57 @@ export default function StatsPage() {
                     <tr key={c.chapterId}>
                       <td>
                         <div className="stat-chapter-title">{c.chapterTitle}</div>
-                        <div className="small muted">{scopePath(c)}</div>
+                        <div className="small muted">
+                          <ScopePath c={c} />
+                        </div>
                       </td>
                       {statCells(c)}
                     </tr>
                   ))
-                : groups.map((g) => {
-                    const answered = g.chapters.reduce((n, c) => n + c.answeredCount, 0);
-                    const wrong = g.chapters.reduce((n, c) => n + c.wrongCount, 0);
+                : groups.map((d) => {
+                    const dChapters = d.platforms.flatMap((p) => p.subjects.flatMap((s) => s.chapters));
                     return (
-                      <Fragment key={g.key}>
-                        <tr className="stat-group-row">
+                      <Fragment key={d.key}>
+                        <tr className="stat-level-row stat-level-1">
                           <td colSpan={6}>
-                            <div className="row row-wrap">
-                              <span className="stat-group-title">{g.path}</span>
-                              <span className="small muted">
-                                {g.chapters.length} 章 · 已做 {answered} 题{wrong > 0 ? ` · 错题 ${wrong}` : ''}
-                              </span>
-                            </div>
+                            <span className="stat-lv-tag">一级 · 学科</span>
+                            <span className="stat-level-title">{d.disciplineName}</span>
+                            <span className="small muted">{summaryText(dChapters, `${d.platforms.length} 个平台`)}</span>
                           </td>
                         </tr>
-                        {g.chapters.map((c) => (
-                          <tr key={c.chapterId}>
-                            <td>
-                              <div className="stat-chapter-title">{c.chapterTitle}</div>
-                            </td>
-                            {statCells(c)}
-                          </tr>
-                        ))}
+                        {d.platforms.map((p) => {
+                          const pChapters = p.subjects.flatMap((s) => s.chapters);
+                          return (
+                            <Fragment key={p.key}>
+                              <tr className="stat-level-row stat-level-2">
+                                <td colSpan={6}>
+                                  <span className="stat-lv-tag">二级 · 平台</span>
+                                  <span className="stat-level-title">{p.platformName}</span>
+                                  <span className="small muted">{summaryText(pChapters, `${p.subjects.length} 个科目`)}</span>
+                                </td>
+                              </tr>
+                              {p.subjects.map((s) => (
+                                <Fragment key={s.key}>
+                                  <tr className="stat-level-row stat-level-3">
+                                    <td colSpan={6}>
+                                      <span className="stat-lv-tag">三级 · 科目</span>
+                                      <span className="stat-level-title">{s.subjectName}</span>
+                                      <span className="small muted">{summaryText(s.chapters, `${s.chapters.length} 章`)}</span>
+                                    </td>
+                                  </tr>
+                                  {s.chapters.map((c) => (
+                                    <tr key={c.chapterId} className="stat-chapter-row">
+                                      <td>
+                                        <div className="stat-chapter-title">{c.chapterTitle}</div>
+                                      </td>
+                                      {statCells(c)}
+                                    </tr>
+                                  ))}
+                                </Fragment>
+                              ))}
+                            </Fragment>
+                          );
+                        })}
                       </Fragment>
                     );
                   })}

@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { call } from '../src/shared/api';
 import type { QuestionDto } from '../src/shared/contracts/domain';
-import { makeAppValue, renderWithApp } from './helpers';
+import { makeAppValue, renderWithApp, sampleTree } from './helpers';
 
 vi.mock('../src/shared/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/shared/api')>();
@@ -155,5 +155,76 @@ describe('QuestionEditPage（改题：选题修改答案与解析）', () => {
     await userEvent.type(screen.getByLabelText('搜索题目'), '投资性房地产');
     await waitFor(() => expect(screen.queryByRole('option', { name: /1\.4/ })).toBeNull());
     expect(screen.getByRole('option', { name: /5\.11/ })).toBeInTheDocument();
+  });
+
+  it('章节选择按 一级学科 → 二级平台 → 三级科目 → 四级章节 级联，切换上一级自动落到该分支第一章', async () => {
+    const tree = sampleTree();
+    const chapter = (id: string, materialId: string, title: string, questionCount: number) => ({
+      id,
+      materialId,
+      title,
+      pageStart: 1,
+      pageEnd: 2,
+      sortIndex: 0,
+      questionCount,
+      confirmedCount: questionCount,
+      pendingCount: 0,
+      flaggedCount: 0,
+      jobCount: 0,
+    });
+    const base = { sortIndex: 0, createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z', sources: [] };
+    // 斯尔 / 税法 一章；东奥 / 会计 一章；中级会计师 / 斯尔 / 中级会计实务 一章
+    const p1 = tree.disciplines[0].platforms[0];
+    const tax = p1.subjects.find((s) => s.id === 's3')!;
+    tax.materials = [{ ...base, id: 'm3', platformId: 'p1', subjectId: 's3', name: '税法练习', chapters: [chapter('ch9', 'm3', '第一章 税法总论', 10)] }];
+    const p2 = tree.disciplines[0].platforms[1];
+    const daoAcc = p2.subjects.find((s) => s.id === 's4')!;
+    daoAcc.materials = [{ ...base, id: 'm4', platformId: 'p2', subjectId: 's4', name: '东奥会计', chapters: [chapter('ch20', 'm4', '第一章 东奥会计', 8)] }];
+    const p3 = tree.disciplines[1].platforms[0];
+    const mid = p3.subjects[0];
+    mid.materials = [{ ...base, id: 'm6', platformId: 'p3', subjectId: 's6', name: '中级会计实务', chapters: [chapter('ch30', 'm6', '第一章 中级总论', 6)] }];
+
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => (name === 'search_questions' ? ([] as never) : (null as never)));
+    const value = makeAppValue(tree, { chapterId: 'ch1', materialId: 'm1' });
+    renderWithApp(<QuestionEditPage />, value);
+
+    const disc = screen.getByLabelText('选择题学科');
+    const plat = screen.getByLabelText('选择题平台');
+    const subj = screen.getByLabelText('选择题科目');
+    const chap = screen.getByLabelText('选择题章节');
+    expect(screen.getByText('一级 · 学科')).toBeInTheDocument();
+    expect(screen.getByText('二级 · 平台')).toBeInTheDocument();
+    expect(screen.getByText('三级 · 科目')).toBeInTheDocument();
+    expect(screen.getByText('四级 · 章节')).toBeInTheDocument();
+    expect(disc).toHaveValue('d1');
+    expect(plat).toHaveValue('p1');
+    expect(subj).toHaveValue('s1');
+    expect(chap).toHaveValue('ch1');
+    // 平台下拉只列当前学科下有章节的平台（东奥无章节时不会出现）
+
+    // 三级科目 → 税法：自动选中税法第一章
+    await userEvent.selectOptions(subj, 's3');
+    expect(value.setChapterId).toHaveBeenLastCalledWith('ch9');
+    expect(value.setMaterialId).toHaveBeenLastCalledWith('m3');
+    expect(chap).toHaveValue('ch9');
+    expect(screen.getByRole('option', { name: '第一章 税法总论（10 题）' })).toBeInTheDocument();
+
+    // 二级平台 → 东奥：自动落到东奥/会计第一章
+    await userEvent.selectOptions(plat, 'p2');
+    expect(value.setChapterId).toHaveBeenLastCalledWith('ch20');
+    expect(value.setMaterialId).toHaveBeenLastCalledWith('m4');
+    expect(subj).toHaveValue('s4');
+    expect(chap).toHaveValue('ch20');
+    expect(screen.getByRole('option', { name: '第一章 东奥会计（8 题）' })).toBeInTheDocument();
+
+    // 一级学科 → 中级会计师：自动落到该学科/平台/科目第一章
+    await userEvent.selectOptions(disc, 'd2');
+    expect(value.setChapterId).toHaveBeenLastCalledWith('ch30');
+    expect(value.setMaterialId).toHaveBeenLastCalledWith('m6');
+    expect(plat).toHaveValue('p3');
+    expect(subj).toHaveValue('s6');
+    expect(chap).toHaveValue('ch30');
+    expect(screen.getByRole('option', { name: '第一章 中级总论（6 题）' })).toBeInTheDocument();
   });
 });

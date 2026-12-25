@@ -146,4 +146,37 @@ describe('App 应用壳', () => {
     expect(screen.queryByText('模型服务与 API Key')).toBeNull();
     expect(screen.getByText('D:/data/cpa-study/cpa-study.db')).toBeInTheDocument();
   });
+
+  it('题库目录的展开/收起状态在切换模块后保持（回来不会被重新全部展开）', async () => {
+    callMock.mockReset();
+    callMock.mockImplementation(async (name: string) => {
+      if (name === 'get_catalogue_tree') return sampleTree() as never;
+      if (name === 'list_sessions') return [] as never;
+      if (name === 'get_stats') return stats as never;
+      if (name === 'search_questions') return [] as never;
+      return null as never;
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
+    const tree = screen.getByRole('tree', { name: '题库目录' });
+    // 手动收起「斯尔」平台 → 目录里的章节隐藏
+    await userEvent.click(screen.getByRole('button', { name: '收起平台 斯尔' }));
+    await waitFor(() => expect(within(tree).queryByText('第一章 会计概述')).toBeNull());
+    expect(screen.getByRole('button', { name: '展开平台 斯尔' })).toBeInTheDocument();
+
+    // 切到其他模块再回来，目录仍然是收起状态（改题页会自动选中章节，但目录树不应被重新展开）
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    const navBtn = (label: string) => within(nav).getAllByRole('button').find((b) => b.querySelector('.nav-label')?.textContent === label)!;
+    await userEvent.click(navBtn('改题'));
+    expect(await screen.findByText(/选择章节与题目/)).toBeInTheDocument();
+    await userEvent.click(navBtn('题库'));
+    await waitFor(() => expect(screen.getByText('斯尔')).toBeInTheDocument());
+    const treeBack = screen.getByRole('tree', { name: '题库目录' });
+    expect(within(treeBack).queryByText('第一章 会计概述')).toBeNull();
+    expect(screen.getByRole('button', { name: '展开平台 斯尔' })).toBeInTheDocument();
+
+    // 再展开能恢复
+    await userEvent.click(screen.getByRole('button', { name: '展开平台 斯尔' }));
+    expect(await within(treeBack).findByText('第一章 会计概述')).toBeInTheDocument();
+  });
 });

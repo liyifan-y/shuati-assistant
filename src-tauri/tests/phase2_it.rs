@@ -184,11 +184,19 @@ fn inbox_upload_copies_files_lists_and_deletes_cleanly() {
     std::fs::write(&q_pdf, b"%PDF-1.4 question dummy").unwrap();
     std::fs::write(&a_pdf, b"%PDF-1.4 answer dummy").unwrap();
 
-    // 非 PDF 被拒绝
+    // 非 PDF / Word 被拒绝
     let txt = src_dir.join("note.txt");
     std::fs::write(&txt, b"hello").unwrap();
     let err = inbox_service::submit_inbox_upload(&ctx, &chapter_id, txt.to_str().unwrap(), None, None).unwrap_err();
     assert_eq!(err.code, "unsupported_file");
+    // Word 文档（.docx / .doc）也支持上传到收件箱（等待助手解析时转成 PDF）
+    let q_docx = src_dir.join("题目.docx");
+    std::fs::write(&q_docx, b"PK dummy docx").unwrap();
+    let docx_dto = inbox_service::submit_inbox_upload(&ctx, &chapter_id, q_docx.to_str().unwrap(), None, None).unwrap();
+    assert_eq!(docx_dto.question_file_name, "题目.docx");
+    assert_eq!(docx_dto.status, "pending");
+    assert!(ctx.data_root().join(&docx_dto.question_stored_path).exists());
+    inbox_service::delete_inbox_upload(&ctx, &docx_dto.id).unwrap();
     // 不存在的章节被拒绝
     assert!(inbox_service::submit_inbox_upload(&ctx, "no-such", q_pdf.to_str().unwrap(), None, None).is_err());
 

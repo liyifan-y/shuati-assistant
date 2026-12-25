@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { allMaterials, useApp } from '../../app/AppContext';
+import { findChapterInTree, useApp } from '../../app/AppContext';
 import Modal from '../../components/Modal';
 import PdfViewer from '../../components/pdf/PdfViewer';
 import { call, errorMessage } from '../../shared/api';
@@ -15,8 +15,33 @@ function sortKeys(keys: string[]): string[] {
   return [...new Set(keys.map((k) => k.trim().toUpperCase()).filter(Boolean))].sort();
 }
 
+interface EditChapterOption {
+  id: string;
+  materialId: string;
+  title: string;
+  questionCount: number;
+}
+
+interface EditSubjectScope {
+  id: string;
+  name: string;
+  chapters: EditChapterOption[];
+}
+
+interface EditPlatformScope {
+  id: string;
+  name: string;
+  subjects: EditSubjectScope[];
+}
+
+interface EditDisciplineScope {
+  id: string;
+  name: string;
+  platforms: EditPlatformScope[];
+}
+
 export default function QuestionEditPage() {
-  const { tree, chapterId, materialId, setChapterId, setMaterialId, toast } = useApp();
+  const { tree, chapterId, setChapterId, setMaterialId, toast } = useApp();
   const [questions, setQuestions] = useState<QuestionDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -26,27 +51,60 @@ export default function QuestionEditPage() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pdfModal, setPdfModal] = useState<{ sourceId: string; page: number; title: string } | null>(null);
+  // 级联选择：学科 → 平台 → 科目 → 章节（只保留有章节的分支）
+  const [selDisc, setSelDisc] = useState<string | null>(null);
+  const [selPlat, setSelPlat] = useState<string | null>(null);
+  const [selSub, setSelSub] = useState<string | null>(null);
+  const [selChapter, setSelChapter] = useState<string | null>(chapterId);
 
-  const chapterOptions = useMemo(() => {
-    const out: { id: string; materialId: string; label: string; questionCount: number }[] = [];
-    for (const { disciplineName, platformName, subjectName, material } of allMaterials(tree)) {
-      for (const c of material.chapters) {
-        out.push({
-          id: c.id,
-          materialId: c.materialId,
-          label: `${disciplineName} / ${platformName} / ${subjectName} / ${c.title}（${c.questionCount} 题）`,
-          questionCount: c.questionCount,
-        });
+  const scope = useMemo<EditDisciplineScope[]>(() => {
+    const out: EditDisciplineScope[] = [];
+    for (const d of tree?.disciplines ?? []) {
+      const platforms: EditPlatformScope[] = [];
+      for (const p of d.platforms) {
+        const subjects: EditSubjectScope[] = [];
+        for (const s of p.subjects) {
+          const chapters: EditChapterOption[] = s.materials.flatMap((m) =>
+            m.chapters.map((c) => ({ id: c.id, materialId: c.materialId, title: c.title, questionCount: c.questionCount })),
+          );
+          if (chapters.length > 0) subjects.push({ id: s.id, name: s.name, chapters });
+        }
+        if (subjects.length > 0) platforms.push({ id: p.id, name: p.name, subjects });
       }
+      if (platforms.length > 0) out.push({ id: d.id, name: d.name, platforms });
     }
     return out;
   }, [tree]);
+
+  const chapterOptions = useMemo(
+    () =>
+      scope.flatMap((d) =>
+        d.platforms.flatMap((p) => p.subjects.flatMap((s) => s.chapters.map((c) => ({ ...c, subjectName: s.name })))),
+      ),
+    [scope],
+  );
+
+  const discList = scope;
+  const platList = selDisc ? (scope.find((d) => d.id === selDisc)?.platforms ?? []) : [];
+  const subjList = selPlat ? (platList.find((p) => p.id === selPlat)?.subjects ?? []) : [];
+  const chapList = selSub ? (subjList.find((s) => s.id === selSub)?.chapters ?? []) : [];
+
+  // 当前章节（从目录/其他入口变化）→ 同步四级下拉的选中位置
+  useEffect(() => {
+    setSelChapter(chapterId);
+    const loc = findChapterInTree(tree, chapterId);
+    if (!loc) return;
+    setSelDisc(loc.discipline.id);
+    setSelPlat(loc.platform.id);
+    setSelSub(loc.subject.id);
+  }, [tree, chapterId]);
 
   // 未选章节时默认选第一个有题目的章节
   useEffect(() => {
     if (chapterOptions.length === 0) return;
     if (chapterId && chapterOptions.some((c) => c.id === chapterId)) return;
     const first = chapterOptions.find((c) => c.questionCount > 0) ?? chapterOptions[0];
+    setSelChapter(first.id);
     setChapterId(first.id);
     setMaterialId(first.materialId);
   }, [chapterOptions, chapterId, setChapterId, setMaterialId]);
@@ -103,6 +161,53 @@ export default function QuestionEditPage() {
     if (!kw) return questions;
     return questions.filter((q) => q.displayNo.toLowerCase().includes(kw) || q.stem.toLowerCase().includes(kw));
   }, [questions, keyword]);
+
+  /** 切换学科/平台/科目/章节前的未保存确认 */
+  const canSwitchScope = () => !dirty || window.confirm('当前题目的修改还没保存，确定切换章节吗？');
+
+  const applyChapterOption = (c: EditChapterOption | undefined) => {
+    setSelChapter(c ? c.id : null);
+    setChapterId(c ? c.id : null);
+    setMaterialId(c ? c.materialId : null);
+  };
+
+  const firstChapterOf = (s: EditSubjectScope | undefined) => s?.chapters.find((c) => c.questionCount > 0) ?? s?.chapters[0];
+
+  const onDiscChange = (id: string) => {
+    if (!canSwitchScope()) return;
+    const d = scope.find((x) => x.id === id);
+    const p = d?.platforms[0];
+    const s = p?.subjects[0];
+    setSelDisc(id);
+    setSelPlat(p?.id ?? null);
+    setSelSub(s?.id ?? null);
+    applyChapterOption(firstChapterOf(s));
+  };
+
+  const onPlatChange = (id: string) => {
+    if (!canSwitchScope()) return;
+    const p = platList.find((x) => x.id === id);
+    const s = p?.subjects[0];
+    setSelPlat(id);
+    setSelSub(s?.id ?? null);
+    applyChapterOption(firstChapterOf(s));
+  };
+
+  const onSubChange = (id: string) => {
+    if (!canSwitchScope()) return;
+    const s = subjList.find((x) => x.id === id);
+    setSelSub(id);
+    applyChapterOption(firstChapterOf(s));
+  };
+
+  const onChapterChange = (id: string) => {
+    if (!canSwitchScope()) return;
+    const c = chapList.find((x) => x.id === id);
+    if (!c) return;
+    setSelChapter(c.id);
+    setChapterId(c.id);
+    setMaterialId(c.materialId);
+  };
 
   const switchQuestion = (id: string) => {
     if (id === selectedId) return;
@@ -194,28 +299,76 @@ export default function QuestionEditPage() {
 
       <div className="editor-layout">
         <div className="card editor-list-card">
-          <label className="field mb-12">
-            <span className="field-label">章节</span>
-            <select
-              className="select input-sm"
-              value={chapterId ?? ''}
-              onChange={(e) => {
-                const cid = e.target.value || null;
-                const opt = chapterOptions.find((c) => c.id === cid);
-                if (dirty && !window.confirm('当前题目的修改还没保存，确定切换章节吗？')) return;
-                setChapterId(cid);
-                setMaterialId(cid && opt ? opt.materialId : cid ? materialId : null);
-              }}
-              aria-label="选择题章节"
-            >
-              {chapterOptions.length === 0 && <option value="">还没有章节</option>}
-              {chapterOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="editor-scope-grid">
+            <label className="field">
+              <span className="field-label">一级 · 学科</span>
+              <select
+                className="select input-sm"
+                value={selDisc ?? ''}
+                onChange={(e) => onDiscChange(e.target.value)}
+                aria-label="选择题学科"
+                disabled={discList.length === 0}
+              >
+                {discList.length === 0 && <option value="">还没有章节</option>}
+                {discList.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">二级 · 平台</span>
+              <select
+                className="select input-sm"
+                value={selPlat ?? ''}
+                onChange={(e) => onPlatChange(e.target.value)}
+                aria-label="选择题平台"
+                disabled={platList.length === 0}
+              >
+                {platList.length === 0 && <option value="">—</option>}
+                {platList.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">三级 · 科目</span>
+              <select
+                className="select input-sm"
+                value={selSub ?? ''}
+                onChange={(e) => onSubChange(e.target.value)}
+                aria-label="选择题科目"
+                disabled={subjList.length === 0}
+              >
+                {subjList.length === 0 && <option value="">—</option>}
+                {subjList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}（{s.chapters.length} 章）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">四级 · 章节</span>
+              <select
+                className="select input-sm"
+                value={selChapter ?? ''}
+                onChange={(e) => onChapterChange(e.target.value)}
+                aria-label="选择题章节"
+                disabled={chapList.length === 0}
+              >
+                {chapList.length === 0 && <option value="">还没有章节</option>}
+                {chapList.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}（{c.questionCount} 题）
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
 
           <input
             className="input input-sm mb-8"
@@ -232,7 +385,7 @@ export default function QuestionEditPage() {
           <div className="editor-qlist" role="listbox" aria-label="题目列表">
             {!loading && filtered.length === 0 && (
               <div className="small muted" style={{ padding: 8 }}>
-                {questions.length === 0 ? '本章还没有题目：请先在题库页上传题目与答案 PDF，让助手解析入库。' : '没有匹配的题目，换个关键词试试。'}
+                {questions.length === 0 ? '本章还没有题目：请先在题库页上传题目与答案文件（PDF / Word），让助手解析入库。' : '没有匹配的题目，换个关键词试试。'}
               </div>
             )}
             {filtered.map((q) => (

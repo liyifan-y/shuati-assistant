@@ -145,6 +145,7 @@ export interface CommandMap {
   set_question_tag: { args: { questionId: string; tag: QuestionTag; enabled: boolean }; result: null };
   resolve_wrong_item: { args: { questionId: string; action: WrongAction }; result: null };
   list_sessions: { args: { limit: number | null }; result: SessionDto[] };
+  delete_practice_session: { args: { sessionId: string }; result: null };
   list_session_attempts: { args: { sessionId: string }; result: SessionAttemptDto[] };
   search_questions: { args: { query: SearchQuery }; result: QuestionDto[] };
   get_question_meta: { args: { questionId: string }; result: QuestionMeta };
@@ -241,6 +242,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'set_question_tag',
   'resolve_wrong_item',
   'list_sessions',
+  'delete_practice_session',
   'list_session_attempts',
   'search_questions',
   'get_question_meta',

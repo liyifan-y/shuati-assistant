@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cpa_study_lib::domain::*;
 use cpa_study_lib::providers::mock::{MockProvider, MockReply};
-use cpa_study_lib::repositories::question_repo;
+use cpa_study_lib::repositories::{practice_repo, question_repo};
 use cpa_study_lib::services::{practice_service, review_service};
 use common::*;
 
@@ -332,4 +332,29 @@ async fn resume_unfinished_practice_after_restart_and_unsupported_excluded() {
     assert_eq!(abandoned.status, SessionStatus::Abandoned);
     let err = practice_service::submit_answer(&ctx2, &s.id, &second.id, &["A".into()], None, None).unwrap_err();
     assert_eq!(err.code, "conflict");
+}
+
+#[tokio::test]
+async fn delete_practice_session_removes_session_and_attempts() {
+    if !python_ready() {
+        return;
+    }
+    let root = temp_dir("practice-delete-session");
+    let (ctx, ch, _src, _qs) = setup_confirmed_chapter(&root).await;
+    let filter = PracticeFilter { chapter_id: Some(ch.clone()), ..Default::default() };
+    let s = practice_service::start_practice(&ctx, filter, PracticeMode::Practice, None).unwrap();
+    let q = practice_service::get_next_question(&ctx, &s.id).unwrap().unwrap();
+    practice_service::submit_answer(&ctx, &s.id, &q.id, &["B".into()], None, None).unwrap();
+    assert_eq!(practice_service::list_sessions(&ctx, None).unwrap().len(), 1);
+
+    practice_service::delete_practice_session(&ctx, &s.id).unwrap();
+    assert!(practice_service::list_sessions(&ctx, None).unwrap().is_empty());
+    assert!(practice_service::resume_practice(&ctx, &s.id).is_err());
+    let err = practice_service::delete_practice_session(&ctx, &s.id).unwrap_err();
+    assert_eq!(err.code, "not_found");
+    // 作答明细随会话一并删除（外键级联），题目本身不受影响
+    let attempts = ctx.with_db(|c| practice_repo::list_attempts(c, &s.id)).unwrap();
+    assert!(attempts.is_empty());
+    let qs = ctx.with_db(|c| question_repo::list_questions_by_chapter(c, &ch)).unwrap();
+    assert_eq!(qs.len(), 6);
 }

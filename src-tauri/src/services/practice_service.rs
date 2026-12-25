@@ -67,6 +67,11 @@ pub fn list_sessions(ctx: &AppCtx, limit: Option<i64>) -> AppResult<Vec<SessionD
     })
 }
 
+/// 删除一条练习记录（含该次作答明细；不删除题目，也不重置错题集当前状态）。
+pub fn delete_practice_session(ctx: &AppCtx, session_id: &str) -> AppResult<()> {
+    ctx.with_db(|conn| practice_repo::delete_session(conn, session_id))
+}
+
 pub fn list_session_attempts(ctx: &AppCtx, session_id: &str) -> AppResult<Vec<SessionAttemptDto>> {
     ctx.with_db(|conn| {
         let _ = practice_repo::require_session(conn, session_id)?;

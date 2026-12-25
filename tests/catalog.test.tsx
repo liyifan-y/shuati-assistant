@@ -52,7 +52,7 @@ describe('CatalogPage（题库目录：学科 → 平台 → 科目 → 章节�
     callMock.mockReset();
     const value = makeAppValue(sampleTree(), { materialId: null, chapterId: null, subjectId: null });
     renderWithApp(<CatalogPage />, value);
-    expect(screen.getByText('选择科目与章节并上传 PDF')).toBeInTheDocument();
+    expect(screen.getByText('选择科目与章节并上传题目与答案')).toBeInTheDocument();
     const subjectSelect = screen.getByLabelText('目标科目');
     const chapterSelect = screen.getByLabelText('目标章节');
     expect(subjectSelect).toHaveValue('');
@@ -100,7 +100,7 @@ describe('CatalogPage（题库目录：学科 → 平台 → 科目 → 章节�
     const input = await screen.findByLabelText('新章节名称');
     const btn = screen.getByRole('button', { name: '建' });
     expect(btn).toBeDisabled();
-    expect(screen.getByText('输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案 PDF')).toBeInTheDocument();
+    expect(screen.getByText('输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案文件（PDF / Word）')).toBeInTheDocument();
     await userEvent.type(input, '第二章 存货');
     expect(btn).toBeEnabled();
     expect(screen.getByText('注册会计师 / 斯尔 / 会计 / 第二章 存货')).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe('CatalogPage（题库目录：学科 → 平台 → 科目 → 章节�
     expect(value.setChapterId).toHaveBeenCalledWith('ch2');
     expect(value.setMaterialId).toHaveBeenCalledWith('m2');
     expect(value.reloadTree).toHaveBeenCalled();
-    expect(value.toast).toHaveBeenCalledWith('章节已创建，请在右侧上传该章题目与答案 PDF', 'success');
+    expect(value.toast).toHaveBeenCalledWith('章节已创建，请在右侧上传该章题目与答案文件', 'success');
   });
 
   it('输入章节名后按 Enter 也能创建章节', async () => {

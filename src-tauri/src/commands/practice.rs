@@ -57,6 +57,11 @@ pub fn list_sessions(state: Ctx<'_>, limit: Option<i64>) -> AppResult<Vec<Sessio
 }
 
 #[tauri::command]
+pub fn delete_practice_session(state: Ctx<'_>, session_id: String) -> AppResult<()> {
+    practice_service::delete_practice_session(&state, &session_id)
+}
+
+#[tauri::command]
 pub fn list_session_attempts(state: Ctx<'_>, session_id: String) -> AppResult<Vec<SessionAttemptDto>> {
     practice_service::list_session_attempts(&state, &session_id)
 }

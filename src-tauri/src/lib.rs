@@ -89,6 +89,7 @@ pub fn run() {
             commands::practice::set_question_tag,
             commands::practice::resolve_wrong_item,
             commands::practice::list_sessions,
+            commands::practice::delete_practice_session,
             commands::practice::list_session_attempts,
             commands::practice::search_questions,
             commands::practice::get_question_meta,

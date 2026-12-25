@@ -17,7 +17,7 @@
 | 随包附带（任何电脑） | `<安装目录>\docs\助手入库SOP.md`、`<安装目录>\docs\上手指南.md`、`<安装目录>\scripts\ingest_siyer_bank.py`（安装版默认装在 `%LOCALAPPDATA%\综合刷题助手`，安装时也可改目录；便携版就是 exe 所在文件夹） |
 | 工程目录（本机开发） | `D:\workbudy结果\CPA刷题桌面软件` |
 | 入库脚本 | 本机 `D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py`；别人电脑用 `<安装目录>\scripts\ingest_siyer_bank.py` |
-| 带 PyMuPDF 的 Python | 本机 `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe`；别人电脑需要 Python 3 且 `pip install pymupdf`（`import fitz` 可用），没有 Python 时先安装或请提供安装包的人用其环境入库 |
+| 带 PyMuPDF 的 Python | 本机 `C:\Users\李一帆\.workbuddy\binaries\python\envs\default\Scripts\python.exe`；别人电脑需要 Python 3 且 `pip install pymupdf`（`import fitz` 可用），没有 Python 时先安装或请提供安装包的人用其环境入库。解析 Word（.docx/.doc）还需要本机安装 Microsoft Word 且 `pip install pywin32`（脚本会自动把 Word 转成 PDF） |
 | 题库数据目录 | 由 `%APPDATA%\com.cpastudy.desktop\root.json` 的 `dataRoot` 指定，本机当前为 `D:\我的项目本地的\刷题题库汇总`（2026-12-25 15:48 从 `D:\课程\CPA\cpa刷题` 在设置里迁移过去；`cpa-study.db`、`sources/`、`inbox/`、`backups/`） |
 | 备份目录 | `<dataRoot>\backups\`（每次写入前脚本自动 `VACUUM INTO` 生成 `cpa-direct-import-<时间>.db`） |
 
@@ -29,7 +29,7 @@
 1. 左侧「题库」按 **学科 → 平台 → 科目 → 章节** 建目录（没有就点右上角「＋ 学科」，在学科行点「＋平台」，平台行点「＋科目」，科目行点「＋章节」）。
    - 学科示例：注册会计师、中级会计职称、税务师、法考……
    - 每个平台拥有**自己独立的科目列表**：斯尔下的「税法」与东奥下的「税法」互不影响。
-2. 在左侧目录点科目名或章节名（或在右侧直接选）→ 上传面板 **① 目标科目 → ② 目标章节** → 选题目 PDF 与答案 PDF → 「上传到收件箱」，记录显示「待解析」。
+2. 在左侧目录点科目名或章节名（或在右侧直接选）→ 上传面板 **① 目标科目 → ② 目标章节** → 选题目文件与答案文件（**支持 PDF 与 Word：.pdf / .docx / .doc**）→ 「上传到收件箱」，记录显示「待解析」。
    - **整本书（新科目）**：该科目下还没有任何题目时，② 里默认选中「整本科目（按 PDF 里的「第X章」自动分章入库）」，直接上传整本题目册 + 答案册即可。软件会自动建占位章节「整本上传（待解析）」，助手入库时按整书拆章并删掉占位（见 4.3）。已有题目的科目没有「整本科目」选项，只能按章上传。
 3. 换到**新的对话**（或本对话）发下面这句（路径换成实际安装目录；本机开发目录为 `D:\workbudy结果\CPA刷题桌面软件\docs\助手入库SOP.md`）：
 
@@ -65,6 +65,7 @@ $S  = "D:\workbudy结果\CPA刷题桌面软件\scripts\ingest_siyer_bank.py"
 ```
 
 脚本行为（自动判断，无需你手动选模式）：
+0. **Word 转换**（仅当收件箱里的题目/答案是 `.docx` / `.doc`）：脚本先用本机 Microsoft Word（COM）把 Word 另存为 PDF 到 `<dataRoot>\tmp\word_convert\<upload_id>\`，再按下面的 PDF 流程解析；写入来源的 PDF 是转换后的 PDF（“看原文”正常可用），临时文件用完自动清理。需要本机装有 Microsoft Word 且 `pip install pywin32`；没有 Word 时脚本报错并保持 `pending`，让用户先在 Word 里另存为 PDF 后重新上传。
 1. 写前备份：`<dataRoot>\backups\cpa-direct-import-<时间>.db`。
 2. **单章模式**：目标章节标题含「第X章 …」，或上传的 PDF 本身只有一章 → 只替换目标章节的题目（校验页码范围），记录标 `done`。若目标是软件自动建的占位章节「整本上传（待解析）」且上传的 PDF 只有一章，脚本会把该章节改名成解析出的「第X章 …」再写入题目。
 3. **整本模式**（自动）：目标章节是占位名（没有「第X章」，如软件自动建的「整本上传（待解析）」或手建的「1」），但 PDF 含多章，且该科目下**还没有任何题目** → 解析整本书，在目标平台/科目下创建（或复用）内部资料「`<科目>练习`」，删除空的占位章节与容器，写入全部章节与题目（全部 `confirmed`，每题带题目册 / 答案册两条来源页），清理收件箱记录和 `inbox/<upload_id>/` 副本。
@@ -101,7 +102,7 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 - 所有题 `review_status='confirmed'`，`deleted_at IS NULL`；
 - 每题 2 条 `question_sources`（question + answer），且 `page_start>=1`、`page_end <= source_documents.page_count`；
 - 解析/参考答案非空；选择题 4 个选项 A–D、答案字母个数与题型一致；
-- 其它科目题数没有被改动（当前基线：注册会计师/斯尔/会计 624 题；注册会计师/斯尔/税法 635 题）；
+- 其它科目题数没有被改动（当前基线：注册会计师/斯尔/会计 624 题；注册会计师/斯尔/税法 635 题；注册会计师/斯尔/财务成本管理 582 题；注册会计师/斯尔/公司战略与风险管理 383 题；注册会计师/斯尔/经济法 765 题）；
 - `PRAGMA foreign_key_check` 为空；`inbox_uploads` 无 `pending`。
 
 然后把结果告诉用户：入库到哪个 学科/平台/科目、多少章多少题、备份文件路径，并让他看软件题库页（没自动刷新就点一下「刷新」或重新点「题库」）。
@@ -148,8 +149,17 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 |---|---|---|---|---|
 | 注册会计师 | 斯尔 | 会计 | 30 | 624（323 / 239 / 27 / 35） |
 | 注册会计师 | 斯尔 | 税法 | 14 | 635（306 / 269 / 41 / 19） |
+| 注册会计师 | 斯尔 | 财务成本管理 | 20 | 582（263 / 219 / 86 / 14） |
+| 注册会计师 | 斯尔 | 公司战略与风险管理 | 9 | 383（216 / 128 / 0 / 39） |
+| 注册会计师 | 斯尔 | 经济法 | 12 | 765（394 / 298 / 0 / 73） |
 
-目录结构（v0.3.0 起 / schema v3；当前 v0.3.1）：**学科 → 平台 → 科目 → 章节**；平台归属学科、科目归属平台（每个平台独立科目列表）。资料（materials）仍是内部容器，界面不显示。上传支持**整本科目**：新科目（0 题）在「目标章节」选「整本科目」，软件自动建占位章节「整本上传（待解析）」，本脚本整本模式下自动拆章并删除占位。
+> 2026-12-25 适配战略：该册「第九章 综合题演练」章标题后没有题型分节（直接 `9.1` 开题）。`find_q_chapters` 在章标题后 3 行内见到本章 `N.1` 也识别为章；`parse_questions` / `parse_details` 对整章无题型分节的按 `comprehensive` 处理。回归：会计 624 / 税法 635 / 财管 582 重跑逐字段 0 差异。
+>
+> 2026-12-25 适配经济法：① 第 16 页为 OCR 页，混入 `5斯尔教育` / `SINCERE EDú` / `J` / `⑥` 噪声行（`is_furniture` 精确过滤这几种）且选项写作小写 `c.`；② 答案册 4.17 的答案字母是全角 `Ａ`（`opt_letter` 统一全角/小写→A–D，`OPT_RE`/`INLINE_OPT_RE`/`KEY_RE` 均接受）。回归：会计 624 / 税法 635 / 财管 582 / 战略 383 逐字段 0 差异。
+
+> 2026-12-25 适配财管：该册第 11 章 11.10 出现「A. … B. …」同一行并排两个选项，已在 `parse_questions` 增加 `split_option_line`（仅当行首是选项标记、且后续 A→B→C→D 顺序的字母标记紧跟空白时拆开）；全库唯一一处。回归：会计 624 / 税法 635 重跑逐字段 0 差异。
+
+目录结构（v0.3.0 起 / schema v3；当前 v0.3.5）：**学科 → 平台 → 科目 → 章节**；平台归属学科、科目归属平台（每个平台独立科目列表）。资料（materials）仍是内部容器，界面不显示。上传支持**整本科目**：新科目（0 题）在「目标章节」选「整本科目」，软件自动建占位章节「整本上传（待解析）」，本脚本整本模式下自动拆章并删除占位。上传文件支持 **PDF 与 Word（.docx / .doc）**：Word 由本脚本调用本机 Microsoft Word 转成 PDF 后按同一流程解析（需 Word + pywin32）。
 
 ## 6. 常见问题排查
 
@@ -162,5 +172,6 @@ print("全部已入库:", con.execute("select d.name, p.name, s.name, count(dist
 | 题号不连续 / 质检失败（如某题选项不完整、缺答案） | 打开报错指到的 PDF 页对照原始行，通常是排版/OCR 差异；调整解析规则，做会计回归后重试 |
 | 数据库被占用 / locked | 脚本有 10s busy_timeout；重试一次，仍失败请用户先关闭软件再执行（完成后重新打开） |
 | 收件箱记录缺答案 PDF | 让用户在软件删除该记录，重新上传题目 + 答案两个 PDF |
+| Word 转 PDF 失败（`Word 转 PDF 失败…` / 缺 pywin32） | 确认那台电脑装了 Microsoft Word，且 Python 环境执行过 `pip install pywin32`；或让用户打开 Word 文件「另存为 PDF」，改传 PDF |
 | 解析完成但软件界面还是旧的 | 让用户点一下「刷新」，或重新点左侧「题库」 |
 | 新对话读不到历史 | 正常：所有规则都在本文件与工程里，按本文件执行即可 |

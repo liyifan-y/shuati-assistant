@@ -16,6 +16,13 @@
   --success-soft: #f0fdf4;
   --warn: #d97706;
   --warn-soft: #fffbeb;
+  /* 目录三级分类颜色：一级学科=蓝、二级平台=青绿、三级科目=琥珀 */
+  --lv1: #1d4ed8;
+  --lv1-soft: #eef4ff;
+  --lv2: #0f766e;
+  --lv2-soft: #ecfdf5;
+  --lv3: #b45309;
+  --lv3-soft: #fff7ed;
   --radius: 10px;
   --radius-sm: 6px;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
@@ -613,13 +620,19 @@ h4 {
   white-space: nowrap;
 }
 
-/* 四级目录：学科 → 平台 → 科目 → 章节 */
+/* 四级目录：学科(一级) → 平台(二级) → 科目(三级) → 章节(四级)，用颜色与字重区分层级 */
 .tree-discipline > .tree-row {
   padding-left: 0;
 }
 
 .tree-discipline > .tree-row .tree-label {
+  color: var(--lv1);
   font-weight: 700;
+  font-size: 14.5px;
+}
+
+.tree-discipline > .tree-row .tree-toggle {
+  color: var(--lv1);
 }
 
 .tree-platform > .tree-row {
@@ -627,11 +640,26 @@ h4 {
 }
 
 .tree-platform > .tree-row .tree-label {
-  font-weight: 600;
+  color: var(--lv2);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.tree-platform > .tree-row .tree-toggle {
+  color: var(--lv2);
 }
 
 .tree-subject {
   padding-left: 28px;
+}
+
+.tree-subject .tree-label {
+  color: var(--lv3);
+  font-weight: 600;
+}
+
+.tree-subject .tree-toggle {
+  color: var(--lv3);
 }
 
 .tree-chapter {
@@ -730,10 +758,14 @@ h4 {
   margin-left: 2px;
 }
 
-.tree-chapter.selected .tree-label,
-.tree-subject.selected .tree-label {
+.tree-chapter.selected .tree-label {
   color: var(--primary);
   font-weight: 600;
+}
+
+/* 科目被选为上传目标：保留三级琥珀色，仅加粗并加淡背景（.tree-row.selected 已有背景） */
+.tree-subject.selected .tree-label {
+  font-weight: 700;
 }
 
 .tree-count {
@@ -1199,20 +1231,84 @@ h4 {
   background: var(--danger);
 }
 
-/* 统计 · 章节明细：按 学科 / 平台 / 科目 分组，组标题行把不同科目的章节区分开 */
-.stat-group-row td {
-  background: var(--surface-2);
+/* 目录三级分类配色（与题库目录树、改题级联下拉、统计分级共用） */
+.level-color-1 {
+  color: var(--lv1);
+}
+
+.level-color-2 {
+  color: var(--lv2);
+}
+
+.level-color-3 {
+  color: var(--lv3);
+}
+
+/* 统计 · 章节明细：按 一级学科 → 二级平台 → 三级科目 分级，颜色+缩进区分层级 */
+.stat-level-row td {
   padding: 7px 8px;
   border-top: 1px solid var(--border);
 }
 
-.stat-table tbody tr.stat-group-row:first-child td {
+.stat-table tbody tr.stat-level-row:first-child td {
   border-top: 0;
 }
 
-.stat-group-title {
+.stat-level-1 td {
+  background: var(--lv1-soft);
+}
+
+.stat-level-2 td {
+  background: var(--lv2-soft);
+  padding-left: 22px;
+}
+
+.stat-level-3 td {
+  background: var(--lv3-soft);
+  padding-left: 38px;
+}
+
+.stat-lv-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  margin-right: 8px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid currentColor;
+  line-height: 1.6;
+}
+
+.stat-level-1 .stat-lv-tag,
+.stat-level-1 .stat-level-title {
+  color: var(--lv1);
+}
+
+.stat-level-2 .stat-lv-tag,
+.stat-level-2 .stat-level-title {
+  color: var(--lv2);
+}
+
+.stat-level-3 .stat-lv-tag,
+.stat-level-3 .stat-level-title {
+  color: var(--lv3);
+}
+
+.stat-level-title {
   font-weight: 700;
-  color: var(--text);
+  margin-right: 10px;
+}
+
+.stat-level-1 .stat-level-title {
+  font-size: 14px;
+}
+
+.stat-level-2 .stat-level-title {
+  font-size: 13.5px;
+}
+
+.stat-level-3 .stat-level-title {
   font-size: 13px;
 }
 
@@ -1376,6 +1472,44 @@ pre.code {
   grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+/* 改题页：四级级联选择（学科 → 平台 → 科目 → 章节），按层级配色 */
+.editor-scope-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.editor-scope-grid .field {
+  margin: 0;
+  min-width: 0;
+}
+
+.editor-scope-grid .field-label {
+  font-size: 11px;
+  margin-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editor-scope-grid .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.editor-scope-grid .field:nth-child(1) .field-label {
+  color: var(--lv1);
+}
+
+.editor-scope-grid .field:nth-child(2) .field-label {
+  color: var(--lv2);
+}
+
+.editor-scope-grid .field:nth-child(3) .field-label {
+  color: var(--lv3);
 }
 
 .editor-qlist {

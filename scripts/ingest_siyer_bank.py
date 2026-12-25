@@ -21,6 +21,7 @@
   - 全书模式替换该「资料」下原有的章节与题目；收件箱模式只替换上传时选中的那个章节的题目。
   - 章节标题里的「第X章」用于与上传 PDF 中的章号对应；若上传 PDF 只有一章则自动使用该章。
   - 题目/答案/解析全部来自 PDF 文本层；质检不通过会报错而不是写入脏数据。
+  - 收件箱上传支持 PDF 与 Word（.docx / .doc）；Word 文件先用本机 Microsoft Word（COM，需要 pywin32）转成 PDF 再按上述流程解析。
 """
 from __future__ import annotations
 
@@ -87,7 +88,44 @@ CH_RE = re.compile(r'^第([一二三四五六七八九十]+)章(?:\s+|$)(.*)$')
 RUN_HDR_RE = re.compile(r'^第[一二三四五六七八九十]+章\s*[|｜]')
 SECTION_RE = re.compile(r'^(?:[一二三四五六七八九十]+\s*[、.．]\s*)?\s*(单项选择题|多项选择题|计算分析题|综合题|简答题|案例分析题|计算问答题)\s*$')
 QNUM_RE = re.compile(r'^(\d{1,2})\.(\d{1,2})(?:\s+|$)(.*)$')
-OPT_RE = re.compile(r'^([A-D])\s*[.．、]\s*(.*)$')
+OPT_LETTER_CLASS = 'A-Da-dＡ-Ｄ'
+OPT_RE = re.compile(r'^([' + OPT_LETTER_CLASS + r'])\s*[.．、]\s*(.*)$')
+# 同一行并排多个选项（财务成本管理 11.10：「A. …\t B. …」）：仅在空白后、且字母按 A→B→C→D 顺序紧跟时才拆
+INLINE_OPT_RE = re.compile(r'(?:^|(?<=[\s\u3000\u2003\u2005\u2002]))([' + OPT_LETTER_CLASS + r'])\s*[.．、]\s*')
+
+
+def opt_letter(ch: str) -> str:
+    """选项/答案字母归一：全角 Ａ-Ｄ → A-D，小写 → 大写（OCR 页偶发 c.、答案册偶发全角 Ａ）。"""
+    o = ord(ch)
+    if 0xFF21 <= o <= 0xFF24:
+        ch = chr(o - 0xFEE0)
+    return ch.upper()
+
+
+def norm_keys(s: str) -> str:
+    return ''.join(opt_letter(c) for c in s)
+
+
+def split_option_line(s: str):
+    """把一行里并排的多个选项拆开：[('A', '…'), ('B', '…')]；不是选项行返回 None。"""
+    if not OPT_RE.match(s):
+        return None
+    starts = []
+    want = None
+    for m in INLINE_OPT_RE.finditer(s):
+        ch = opt_letter(m.group(1))
+        if want is None:
+            want = ch
+        if ch == want:
+            starts.append(m)
+            want = chr(ord(ch) + 1) if ch < 'D' else None
+    if not starts:
+        return None
+    segs = []
+    for i, m in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(s)
+        segs.append((opt_letter(m.group(1)), s[m.end():end]))
+    return segs
 
 
 def is_furniture(s: str) -> bool:
@@ -95,6 +133,9 @@ def is_furniture(s: str) -> bool:
         return True
     # 各科书目不同：页眉「只做好题·税法 题目册/答案册」、页脚广告（初级、中级、注会、税务师 更多精品网课…）
     if s.startswith('初级、中级、注会') or '更多精品网课' in s or '高端押题' in s:
+        return True
+    # OCR 页（经济法第 10 页）混入的扫描噪声：「5斯尔教育」「SINCERE EDú」「J」「⑥」（只认确定的噪声串，避免误删正文单字符）
+    if 'SINCERE' in s.upper() or s.startswith('5斯尔教育') or s in ('J', '⑥'):
         return True
     return re.fullmatch(r'·\s*\d+\s*·', s) is not None
 
@@ -132,7 +173,14 @@ def find_q_chapters(doc):
                 continue
             rest = ls[idx + 1:idx + 5]
             j = next((k for k, x in enumerate(rest) if sec_kind(x)), None)
-            if j is None or j > 2:
+            if j is None:
+                # 有的章（如「第九章 综合题演练」）没有题型分节，章标题后紧跟本章题号 N.1 直接开题
+                qk = next((k for k, x in enumerate(rest[:3])
+                           if (qm := QNUM_RE.match(x)) and int(qm.group(1)) == num and int(qm.group(2)) == 1), None)
+                if qk is None:
+                    continue
+                j = qk
+            elif j > 2:
                 continue
             # 章标题与题型分节之间可能夹着「做新变 / 注：…」提示框（如税法第二章），不计入标题
             extra = [x for x in rest[:j] if x.strip() not in ('做新变', '续表') and not x.strip().startswith('注：')]
@@ -265,6 +313,7 @@ def parse_questions(doc, ch):
     lines = clean_lines(doc, ch['page'], ch['end'])
     first_sec = next((i for i, (_, s) in enumerate(lines) if sec_kind(s)), 0)
     lines = lines[first_sec:]
+    has_sections = any(sec_kind(s) for _, s in lines)
     kind = None
     qs = []
     cur = None
@@ -282,6 +331,8 @@ def parse_questions(doc, ch):
             finalize()
             kind = sk
             continue
+        if kind is None and not has_sections:
+            kind = 'comprehensive'  # 整章没有题型分节（如「综合题演练」）→ 直接按主观综合题解析
         if kind is None or kind == 'other':
             continue
         m = QNUM_RE.match(s)
@@ -296,13 +347,20 @@ def parse_questions(doc, ch):
         if cur is None:
             continue
         if kind in ('single_choice', 'multiple_choice'):
-            om = OPT_RE.match(s)
-            if om and len(cur['options']) < 4:
+            segs = split_option_line(s) if len(cur['options']) < 4 else None
+            if segs:
                 expected = 'ABCD'[len(cur['options'])]
                 # OCR 偶发把选项字母识别错（如第 4 个选项印成 B）：只要不晚于期望字母就按位置收下并纠正为 A–D
-                if 'ABCD'.index(om.group(1)) <= 'ABCD'.index(expected):
-                    cur['options'].append({'key': expected, 'text': norm(om.group(2))})
-                    cur['page_end'] = page
+                if 'ABCD'.index(segs[0][0]) <= 'ABCD'.index(expected):
+                    for letter, text in segs:
+                        if len(cur['options']) >= 4:
+                            break
+                        expected = 'ABCD'[len(cur['options'])]
+                        if 'ABCD'.index(letter) <= 'ABCD'.index(expected):
+                            cur['options'].append({'key': expected, 'text': norm(text)})
+                        else:
+                            cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(f'{letter}. {text}'))
+                        cur['page_end'] = page
                     continue
             if cur['options']:
                 cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
@@ -315,7 +373,7 @@ def parse_questions(doc, ch):
     return qs
 
 
-KEY_RE = re.compile(r'^[^\w\u4e00-\u9fff]*([A-D]{1,4})(?![A-Za-z])[\s\u3000]*')
+KEY_RE = re.compile(r'^[^\w\u4e00-\u9fff]*([' + OPT_LETTER_CLASS + r']{1,4})(?![A-Za-z])[\s\u3000]*')
 
 
 def parse_details(doc, ch):
@@ -323,6 +381,7 @@ def parse_details(doc, ch):
     lines = clean_lines(doc, ch['page'], ch['end'])
     n = len(lines)
     marks = [i for i, (_, s) in enumerate(lines) if '斯尔解析' in s]
+    has_sections = any(sec_kind(s) for _, s in lines)
     sec_at = []
     sec = None
     for _page, s in lines:
@@ -352,7 +411,7 @@ def parse_details(doc, ch):
         last_no = no
         after = s.split('斯尔解析', 1)[1]
         j = marks[k + 1] if k + 1 < len(marks) else n
-        kind = sec_at[i] or 'unknown'
+        kind = sec_at[i] or ('comprehensive' if not has_sections else 'unknown')
         full_no = f"{ch['num']}.{no}"
         if kind in ('single_choice', 'multiple_choice'):
             parts = [after.strip()] if after.strip() else []
@@ -373,7 +432,7 @@ def parse_details(doc, ch):
             km = KEY_RE.match(raw)
             key, expl = None, raw
             if km:
-                key = km.group(1)
+                key = norm_keys(km.group(1))
                 expl = raw[km.end():].strip()
             keys[full_no] = key
             details[full_no] = expl
@@ -765,6 +824,63 @@ def chapter_num_from_title(title: str):
     return cn_to_int(m.group(1)) if m else None
 
 
+def convert_word_to_pdf(src: Path, conv_dir: Path, tag: str) -> Path:
+    """把 .doc / .docx 用本机 Microsoft Word（COM）另存为 PDF，供后续按 PDF 解析与来源页阅读。
+    需要 Windows + Microsoft Word + pywin32；失败抛 ValueError（保持收件箱 pending，不写库）。"""
+    conv_dir.mkdir(parents=True, exist_ok=True)
+    out = conv_dir / f"{tag}_{src.stem}.pdf"
+    if out.exists():
+        out.unlink()
+    try:
+        import pythoncom  # type: ignore
+        import win32com.client  # type: ignore
+    except Exception:
+        raise ValueError("Word 文件需要本机安装 Microsoft Word 与 pywin32（pip install pywin32）才能自动转 PDF；也可以先在 Word 里另存为 PDF 后再上传")
+    word = None
+    doc = None
+    try:
+        pythoncom.CoInitialize()
+        word = win32com.client.DispatchEx('Word.Application')
+        word.Visible = False
+        word.DisplayAlerts = 0
+        try:
+            word.AutomationSecurity = 3  # msoAutomationSecurityForceDisable：不执行宏
+        except Exception:
+            pass
+        doc = word.Documents.Open(str(src.resolve()), ConfirmConversions=False, ReadOnly=True, AddToRecentFiles=False, Visible=False)
+        doc.ExportAsFixedFormat(OutputFileName=str(out.resolve()), ExportFormat=17)  # wdExportFormatPDF
+    except Exception as e:
+        raise ValueError(f"Word 转 PDF 失败（需要本机安装 Microsoft Word）：{e}")
+    finally:
+        try:
+            if doc is not None:
+                doc.Close(False)
+        except Exception:
+            pass
+        try:
+            if word is not None:
+                word.Quit()
+        except Exception:
+            pass
+        try:
+            pythoncom.CoUninitialize()
+        except Exception:
+            pass
+    if not out.exists() or out.stat().st_size == 0:
+        raise ValueError("Word 转 PDF 失败：未生成有效的 PDF 文件")
+    return out
+
+
+def ensure_pdf_for_parse(path: Path, conv_dir: Path, tag: str) -> Path:
+    """收件箱文件是 PDF 直接返回；是 Word（.doc / .docx）则用本机 Word 转成 PDF 临时文件后返回。"""
+    suffix = path.suffix.lower()
+    if suffix == '.pdf':
+        return path
+    if suffix in ('.docx', '.doc'):
+        return convert_word_to_pdf(path, conv_dir, tag)
+    raise ValueError(f"不支持的文件类型：{path.name}（仅支持 PDF / Word：.pdf / .docx / .doc）")
+
+
 def import_whole_book_from_inbox(conn: sqlite3.Connection, data_root: Path, row, upload_id: str, q_path: Path, a_path: Path) -> dict:
     """整本上传到占位章节时：按整书解析到该平台/科目（内部资料「<科目>练习」），移除占位空章节与收件箱记录。
     调用方负责事务；调用前已确认该科目下没有任何题目（不会覆盖已有数据）。"""
@@ -844,12 +960,16 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
     a_path = data_root / row['answer_stored_path']
     if not a_path.exists():
         raise ValueError(f"收件箱中的答案 PDF 不存在：{a_path}")
+    # Word（.doc / .docx）文件先用本机 Microsoft Word 转成 PDF 临时文件；PDF 原样使用
+    conv_dir = data_root / 'tmp' / 'word_convert' / upload_id
+    q_pdf = ensure_pdf_for_parse(q_path, conv_dir, 'question')
+    a_pdf = ensure_pdf_for_parse(a_path, conv_dir, 'answer')
     target_num = chapter_num_from_title(row['chapter_title'])
     try:
-        q_doc = fitz.open(str(q_path))
-        a_doc = fitz.open(str(a_path))
+        q_doc = fitz.open(str(q_pdf))
+        a_doc = fitz.open(str(a_pdf))
     except Exception as e:
-        raise ValueError(f"无法打开上传的 PDF：{e}")
+        raise ValueError(f"无法打开上传的文件（PDF 或 Word 转出的 PDF）：{e}")
     q_chapters = find_q_chapters(q_doc)
     if target_num is None and len(q_chapters) > 1:
         # 整本上传到占位章节：仅当目标科目下还没有任何题目时才自动按整书入库（防止误覆盖已有题库）
@@ -859,14 +979,17 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
             (row['platform_id'], row['subject_id']),
         ).fetchone()[0]
         if existing_q == 0:
-            return import_whole_book_from_inbox(conn, data_root, row, upload_id, q_path, a_path)
+            res = import_whole_book_from_inbox(conn, data_root, row, upload_id, q_pdf, a_pdf)
+            shutil.rmtree(conv_dir, ignore_errors=True)
+            return res
         raise ValueError(
             f"上传的 PDF 含 {len(q_chapters)} 章，但目标章节「{row['chapter_title']}」标题里没有「第X章」，且该科目下已有 {existing_q} 道题；"
             "请把目标章节改名为「第X章 …」后重新上传（只替换该章），或分章上传。未改动任何题目。"
         )
     ch = extract_single_chapter(q_doc, a_doc, target_num, row['chapter_title'])
-    q_src_id, q_rel, _ = ensure_source(conn, data_root, row['material_id'], 'question', q_path, reuse_existing=False)
-    a_src_id, a_rel, _ = ensure_source(conn, data_root, row['material_id'], 'answer', a_path, reuse_existing=False)
+    q_src_id, q_rel, _ = ensure_source(conn, data_root, row['material_id'], 'question', q_pdf, reuse_existing=False)
+    a_src_id, a_rel, _ = ensure_source(conn, data_root, row['material_id'], 'answer', a_pdf, reuse_existing=False)
+    shutil.rmtree(conv_dir, ignore_errors=True)
 
     # 只替换目标章节的题目（级联清理该章作答/错题/标记），并更新章节页码为本次上传 PDF 的页范围
     old_q = conn.execute("SELECT COUNT(*) FROM questions WHERE chapter_id=?", (row['chapter_id'],)).fetchone()[0]

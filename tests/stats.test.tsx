@@ -72,7 +72,7 @@ function sampleStats(): StatsDto {
   };
 }
 
-describe('StatsPage（统计：章节按 学科 / 平台 / 科目 区分，不再混在一起）', () => {
+describe('StatsPage（统计：按一级学科 / 二级平台 / 三级科目 分级区分）', () => {
   beforeEach(() => {
     callMock.mockReset();
     callMock.mockImplementation(async (name: string) => {
@@ -81,57 +81,87 @@ describe('StatsPage（统计：章节按 学科 / 平台 / 科目 区分，不�
     });
   });
 
-  it('章节明细按目录分组：每个 学科 / 平台 / 科目 一条分组标题行，章列在其下；错题 Top 显示完整目录', async () => {
+  it('章节明细按三级目录分级：一级学科行 → 二级平台行 → 三级科目行 → 章节行，层级颜色与汇总正确；错题 Top 显示彩色目录', async () => {
     renderWithApp(<StatsPage />, makeAppValue());
     expect(await screen.findByText('章节明细')).toBeInTheDocument();
+    expect(screen.getByText(/按 一级学科 \/ 二级平台 \/ 三级科目 分级：1 学科 · 2 平台 · 3 科目/)).toBeInTheDocument();
     const table = screen.getByRole('table');
-    const groupRows = [...table.querySelectorAll('tr.stat-group-row')].map((tr) => tr.textContent ?? '');
-    expect(groupRows).toHaveLength(3);
-    expect(groupRows[0]).toContain('注册会计师 / 斯尔 / 会计');
-    expect(groupRows[0]).toContain('2 章 · 已做 4 题 · 错题 2');
-    expect(groupRows[1]).toContain('注册会计师 / 斯尔 / 税法');
-    expect(groupRows[1]).toContain('1 章 · 已做 2 题 · 错题 3');
-    expect(groupRows[2]).toContain('注册会计师 / 东奥 / 会计');
-    expect(groupRows[2]).toContain('1 章');
 
-    // 章节行位于各自分组之内：会计分组下两个章节，税法分组下一个，东奥分组下一个
-    const tbody = within(table).getAllByRole('rowgroup')[1];
-    const rows = [...tbody.querySelectorAll('tr')];
-    // rows 顺序：组头(0), 会计1(1), 会计2(2), 组头(3), 税法1(4), 组头(5), 东奥1(6)
-    expect(rows.filter((r) => r.classList.contains('stat-group-row'))).toHaveLength(3);
-    expect(rows[1].textContent).toContain('第一章 总论');
-    expect(rows[2].textContent).toContain('第二章 存货');
-    expect(rows[4].textContent).toContain('第一章 税法总论');
-    expect(rows[6].textContent).toContain('第一章 会计概述');
-    // 分组视图里章节行不再重复贴科目小字（目录在组标题行）
-    expect(table.querySelectorAll('.stat-group-title').length).toBe(3);
+    // 一级 · 学科：1 行
+    const l1 = [...table.querySelectorAll('tr.stat-level-1')];
+    expect(l1).toHaveLength(1);
+    expect(l1[0].textContent).toContain('一级 · 学科');
+    expect(l1[0].textContent).toContain('注册会计师');
+    expect(l1[0].textContent).toContain('2 个平台 · 已做 6 题 · 错题 5');
 
-    // 错题 Top 章节：每行用两行显示 章节 + 完整目录，能区分同名/不同科目章节
+    // 二级 · 平台：斯尔、东奥 2 行
+    const l2 = [...table.querySelectorAll('tr.stat-level-2')];
+    expect(l2).toHaveLength(2);
+    expect(l2[0].textContent).toContain('二级 · 平台');
+    expect(l2[0].textContent).toContain('斯尔');
+    expect(l2[0].textContent).toContain('2 个科目 · 已做 6 题 · 错题 5');
+    expect(l2[1].textContent).toContain('东奥');
+    expect(l2[1].textContent).toContain('1 个科目 · 已做 0 题');
+
+    // 三级 · 科目：斯尔/会计、斯尔/税法、东奥/会计 3 行
+    const l3 = [...table.querySelectorAll('tr.stat-level-3')];
+    expect(l3).toHaveLength(3);
+    expect(l3[0].textContent).toContain('三级 · 科目');
+    expect(l3[0].textContent).toContain('会计');
+    expect(l3[0].textContent).toContain('2 章 · 已做 4 题 · 错题 2');
+    expect(l3[1].textContent).toContain('税法');
+    expect(l3[1].textContent).toContain('1 章 · 已做 2 题 · 错题 3');
+    expect(l3[2].textContent).toContain('会计');
+    expect(l3[2].textContent).toContain('1 章 · 已做 0 题');
+
+    // 完整行顺序：学科 → 平台 → 科目 → 章节；四个章节分别落在各自三级科目之后
+    const rows = [...within(table).getAllByRole('rowgroup')[1].querySelectorAll('tr')];
+    expect(rows.filter((r) => r.classList.contains('stat-level-1'))).toHaveLength(1);
+    expect(rows.filter((r) => r.classList.contains('stat-level-2'))).toHaveLength(2);
+    expect(rows.filter((r) => r.classList.contains('stat-level-3'))).toHaveLength(3);
+    const chapterRows = rows.filter((r) => r.classList.contains('stat-chapter-row'));
+    expect(chapterRows).toHaveLength(4);
+    expect(chapterRows.map((r) => r.querySelector('.stat-chapter-title')?.textContent)).toEqual([
+      '第一章 总论',
+      '第二章 存货',
+      '第一章 税法总论',
+      '第一章 会计概述',
+    ]);
+    // 分级视图下章节行不再重复写目录（目录由上面的三级标题行表达）
+    expect(chapterRows[0].textContent).not.toContain('注册会计师');
+
+    // 错题 Top 章节：用三级颜色标注 学科 / 平台 / 科目
     const topCard = screen.getByText('错题 Top 章节').closest('.card') as HTMLElement;
     expect(within(topCard).getByText('第一章 税法总论')).toBeInTheDocument();
-    expect(within(topCard).getByText('注册会计师 / 斯尔 / 税法')).toBeInTheDocument();
-    expect(within(topCard).getByText('注册会计师 / 斯尔 / 会计')).toBeInTheDocument();
+    const paths = [...topCard.querySelectorAll('.scope-path')].map((el) => el.textContent);
+    expect(paths).toEqual(['注册会计师 / 斯尔 / 税法', '注册会计师 / 斯尔 / 会计']);
+    const firstPath = topCard.querySelector('.scope-path') as HTMLElement;
+    expect(firstPath.querySelector('.level-color-1')?.textContent).toBe('注册会计师');
+    expect(firstPath.querySelector('.level-color-2')?.textContent).toBe('斯尔');
+    expect(firstPath.querySelector('.level-color-3')?.textContent).toBe('税法');
   });
 
-  it('切换「按错题数排序」后不再分组，按错题数降序，且每行标注所属 学科 / 平台 / 科目', async () => {
+  it('切换「按错题数排序」后取消分级，按错题数降序，每行标注彩色目录；可切回「按目录层级」', async () => {
     renderWithApp(<StatsPage />, makeAppValue());
     await screen.findByText('章节明细');
     await userEvent.click(screen.getByRole('button', { name: '按错题数排序' }));
 
     const table = screen.getByRole('table');
-    expect(table.querySelectorAll('tr.stat-group-row').length).toBe(0);
+    expect(table.querySelectorAll('tr.stat-level-1, tr.stat-level-2, tr.stat-level-3').length).toBe(0);
     const rows = [...within(table).getAllByRole('rowgroup')[1].querySelectorAll('tr')];
     expect(rows).toHaveLength(4);
     // 错题最多的是 税法 第一章（3 题），其次是 会计 第一章（2 题）
     expect(rows[0].textContent).toContain('第一章 税法总论');
-    expect(rows[0].textContent).toContain('注册会计师 / 斯尔 / 税法');
+    expect(rows[0].querySelector('.scope-path')?.textContent).toBe('注册会计师 / 斯尔 / 税法');
+    expect(rows[0].querySelector('.level-color-3')?.textContent).toBe('税法');
     expect(rows[1].textContent).toContain('第一章 总论');
-    expect(rows[1].textContent).toContain('注册会计师 / 斯尔 / 会计');
+    expect(rows[1].querySelector('.scope-path')?.textContent).toBe('注册会计师 / 斯尔 / 会计');
     expect(rows[3].textContent).toContain('第一章 会计概述');
-    expect(rows[3].textContent).toContain('注册会计师 / 东奥 / 会计');
+    expect(rows[3].querySelector('.scope-path')?.textContent).toBe('注册会计师 / 东奥 / 会计');
 
-    // 再点回到按目录分组
-    await userEvent.click(screen.getByRole('button', { name: '按目录顺序' }));
-    expect(table.querySelectorAll('tr.stat-group-row').length).toBe(3);
+    await userEvent.click(screen.getByRole('button', { name: '按目录层级' }));
+    expect(table.querySelectorAll('tr.stat-level-1').length).toBe(1);
+    expect(table.querySelectorAll('tr.stat-level-2').length).toBe(2);
+    expect(table.querySelectorAll('tr.stat-level-3').length).toBe(3);
   });
 });

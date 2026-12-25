@@ -70,11 +70,11 @@ describe('UploadPanel（题库页上传对话框）', () => {
     const uploadBtn = screen.getByRole('button', { name: '上传到收件箱' });
     expect(uploadBtn).toBeDisabled();
 
-    await userEvent.click(screen.getByRole('button', { name: '选择题目的 PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择题目的文件' }));
     expect(screen.getByText('题目册.pdf')).toBeInTheDocument();
     expect(uploadBtn).toBeDisabled();
 
-    await userEvent.click(screen.getByRole('button', { name: '选择答案的 PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择答案的文件' }));
     expect(screen.getByText('答案册.pdf')).toBeInTheDocument();
     expect(uploadBtn).toBeEnabled();
     expect(screen.getByText(/将上传到：注册会计师 \/ 斯尔 \/ 会计 \/ 第一章 会计概述/)).toBeInTheDocument();
@@ -96,8 +96,8 @@ describe('UploadPanel（题库页上传对话框）', () => {
     expect(within(recordCard).getByText(/题目册\.pdf/)).toBeInTheDocument();
     expect(within(recordCard).getByText(/答案册\.pdf/)).toBeInTheDocument();
     // 上传后表单被清空
-    expect(screen.getByText('尚未选择题目册 PDF')).toBeInTheDocument();
-    expect(screen.getByText('尚未选择答案册 PDF（含答案与解析）')).toBeInTheDocument();
+    expect(screen.getByText('尚未选择题目册 PDF / Word')).toBeInTheDocument();
+    expect(screen.getByText('尚未选择答案册 PDF / Word（含答案与解析）')).toBeInTheDocument();
 
     // 模拟助手处理完成：点刷新后显示「已入库」并刷新目录
     uploads = [pendingUpload({ status: 'done', processedAt: '2026-12-25T03:05:00.000Z', questionFileName: '题目册.pdf', answerFileName: '答案册.pdf' })];
@@ -112,7 +112,7 @@ describe('UploadPanel（题库页上传对话框）', () => {
     openMock.mockResolvedValueOnce('D:/docs/only-q.pdf');
     const value = makeAppValue(sampleTree());
     renderWithApp(<UploadPanel />, value);
-    await userEvent.click(screen.getByRole('button', { name: '选择题目的 PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: '选择题目的文件' }));
     expect(screen.getByText('only-q.pdf')).toBeInTheDocument();
     const uploadBtn = screen.getByRole('button', { name: '上传到收件箱' });
     expect(uploadBtn).toBeDisabled();

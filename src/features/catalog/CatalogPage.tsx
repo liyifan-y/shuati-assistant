@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { findSubjectInTree, useApp } from '../../app/AppContext';
 import { call, errorMessage } from '../../shared/api';
 import type { DisciplineNode, PlatformNode, SubjectNode } from '../../shared/contracts/domain';
@@ -42,33 +42,31 @@ function sameTarget(a: AddingTarget, b: AddingTarget): boolean {
 
 export default function CatalogPage() {
   const app = useApp();
-  const { tree, reloadTree, toast, subjectId, setSubjectId, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter } = app;
-  const [expandedDisciplines, setExpandedDisciplines] = useState<Set<string>>(new Set());
-  const [expandedPlatforms, setExpandedPlatforms] = useState<Set<string>>(new Set());
-  const [collapsedSubjects, setCollapsedSubjects] = useState<Set<string>>(new Set());
+  const { tree, reloadTree, toast, subjectId, setSubjectId, materialId, setMaterialId, chapterId, setChapterId, setView, findChapter, catalogUi, saveCatalogUi } = app;
+  const [expandedDisciplines, setExpandedDisciplines] = useState<Set<string>>(() => new Set(catalogUi.expandedDisciplines));
+  const [expandedPlatforms, setExpandedPlatforms] = useState<Set<string>>(() => new Set(catalogUi.expandedPlatforms));
+  const [collapsedSubjects, setCollapsedSubjects] = useState<Set<string>>(() => new Set(catalogUi.collapsedSubjects));
+  const [uiInitialized, setUiInitialized] = useState(catalogUi.initialized);
   const [editing, setEditing] = useState<EditState>(null);
   const [adding, setAdding] = useState<AddingTarget>(null);
   const [addingName, setAddingName] = useState('');
   const [addingDiscipline, setAddingDiscipline] = useState(false);
   const [newDisciplineName, setNewDisciplineName] = useState('');
   const [busy, setBusy] = useState(false);
-  // 只在首次拿到目录树时自动展开有章节的学科/平台；之后用户手动折叠（哪怕全部收起）不会被重新展开
-  const didInitExpand = useRef(false);
 
+  // 整个应用会话只在首次拿到目录树时自动展开有章节的学科/平台；之后用户手动折叠（哪怕全部收起）不会被重新展开
   useEffect(() => {
-    if (!tree || didInitExpand.current) return;
-    didInitExpand.current = true;
-    setExpandedDisciplines((prev) => {
-      if (prev.size > 0) return prev;
-      const next = new Set(prev);
+    if (!tree || uiInitialized) return;
+    setUiInitialized(true);
+    setExpandedDisciplines(() => {
+      const next = new Set<string>();
       for (const d of tree.disciplines) {
         if (d.platforms.some(hasChapters)) next.add(d.id);
       }
       return next;
     });
-    setExpandedPlatforms((prev) => {
-      if (prev.size > 0) return prev;
-      const next = new Set(prev);
+    setExpandedPlatforms(() => {
+      const next = new Set<string>();
       for (const d of tree.disciplines) {
         for (const p of d.platforms) {
           if (hasChapters(p)) next.add(p.id);
@@ -76,7 +74,12 @@ export default function CatalogPage() {
       }
       return next;
     });
-  }, [tree]);
+  }, [tree, uiInitialized]);
+
+  // 把展开/收起状态保存在 App 级：切到「改题 / 刷题 / 统计 / 设置」再切回「题库」仍保持用户离开时的折叠状态
+  useEffect(() => {
+    saveCatalogUi({ initialized: uiInitialized, expandedDisciplines, expandedPlatforms, collapsedSubjects });
+  }, [uiInitialized, expandedDisciplines, expandedPlatforms, collapsedSubjects, saveCatalogUi]);
 
   // 当前生效的目标科目：选了章节就是章节所属科目，否则是单独选中的科目（右侧「目标科目」下拉或点击目录科目行）
   const activeSubjectId = findChapter(chapterId)?.subject.id ?? subjectId;
@@ -208,7 +211,7 @@ export default function CatalogPage() {
         setExpandedPlatforms((prev) => new Set(prev).add(adding.platformId));
         expandSubject(adding.subjectId);
         await reloadTree();
-        toast('章节已创建，请在右侧上传该章题目与答案 PDF', 'success');
+        toast('章节已创建，请在右侧上传该章题目与答案文件', 'success');
       }
       setAdding(null);
       setAddingName('');
@@ -340,7 +343,7 @@ export default function CatalogPage() {
         <div>
           <div className="page-title">题库</div>
           <div className="page-sub">
-            学科 → 平台 → 科目 → 章节，适用于任意考试。左侧目录点科目或章节即可选中上传目标，也可在右侧按「目标科目 → 目标章节」两级选择；上传题目与答案 PDF 后由助手解析入库即可刷题。
+            学科 → 平台 → 科目 → 章节，适用于任意考试。左侧目录点科目或章节即可选中上传目标，也可在右侧按「目标科目 → 目标章节」两级选择；上传题目与答案文件（支持 PDF / Word）后由助手解析入库即可刷题。
           </div>
         </div>
         <div className="row">
@@ -639,7 +642,7 @@ export default function CatalogPage() {
                                         ariaLabel: '新章节名称',
                                         placeholder: '章节名，如 第一章 总论',
                                         wrapClass: 'subj',
-                                        hintEmpty: '输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案 PDF',
+                                        hintEmpty: '输入章节名后按 Enter 或点「建」创建；创建后在右侧上传该章题目与答案文件（PDF / Word）',
                                         hintPreview: (
                                           <>
                                             将新建章节：
