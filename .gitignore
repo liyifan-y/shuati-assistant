@@ -36,3 +36,9 @@ release/
 # Python
 __pycache__/
 *.pyc
+
+# 测试用合成样本（扫描页图片 / 测试 PDF，体积较大不进仓库；需要时运行 python tests/fixtures/gen_fixtures.py 重新生成）
+tests/fixtures/images/*
+!tests/fixtures/images/.gitkeep
+tests/fixtures/pdf/*
+!tests/fixtures/pdf/.gitkeep
