@@ -4,6 +4,10 @@
 把「斯尔《只做好题》」系列的题目册（带文本层 PDF）与答案册 PDF 解析成题库并写入本地 SQLite。
 支持：单项选择题、多项选择题、判断题（√/×/正确/错误 → T/F）、计算分析题、综合题、简答题
 （主观题保留参考答案/解析，在应用内自评；判断题固定「正确/错误」两个选项自动判分）。
+另适配注会「斯尔其他」两本专项书型（按整本自动识别，不依赖「第X章」）：
+  - 《5年真题》（会计）：按年分章（2021–2025），每套试卷 29 题（单选 13 / 多选 12 / 计算分析 2 / 综合 2），
+    题型内题号从 1 重新编号，入库时按套内顺序连续编号 1–29；
+  - 《精准冲刺200题》（会计）：按模块分章（第一~第四模块），全书题号 1–200 连续。
 
 用法（示例）：
   # 1) 整本书重建某个资料（dry-run 先看统计，确认后加 --apply）
@@ -92,6 +96,8 @@ CH_RE = re.compile(r'^第([一二三四五六七八九十]+)章(?:\s+|$)(.*)$')
 RUN_HDR_RE = re.compile(r'^第[一二三四五六七八九十]+章\s*[|｜]')
 SECTION_RE = re.compile(r'^(?:[一二三四五六七八九十]+\s*[、.．]\s*)?\s*(单项选择题|多项选择题|判断题|计算分析题|综合题|简答题|案例分析题|计算问答题)\s*$')
 QNUM_RE = re.compile(r'^(\d{1,2})\.(\d{1,2})(?:\s+|$)(.*)$')
+# 2026 新版排版（中级《只做好题》）题号可到三位数（如 2.101 / 6.119）；旧排版保持两位，避免把 9.125 这类小数误当题号
+QNUM_RE_WIDE = re.compile(r'^(\d{1,2})\.(\d{1,3})(?:\s+|$)(.*)$')
 OPT_LETTER_CLASS = 'A-Da-dＡ-Ｄ'
 OPT_RE = re.compile(r'^([' + OPT_LETTER_CLASS + r'])\s*[.．、]\s*(.*)$')
 # 同一行并排多个选项（财务成本管理 11.10：「A. …\t B. …」）：仅在空白后、且字母按 A→B→C→D 顺序紧跟时才拆
@@ -138,13 +144,118 @@ def is_furniture(s: str) -> bool:
     # 各科书目不同：页眉「只做好题·税法 题目册/答案册」、页脚广告（初级、中级、注会、税务师 更多精品网课…）
     if s.startswith('初级、中级、注会') or '更多精品网课' in s or '高端押题' in s:
         return True
+    # 新排版（2026 中级《只做好题》）：页脚网课广告、领资料广告、空页码分隔页里的「C]」噪声行
+    if '购买最新网课请加微信号' in s or '新网课请加微信号' in s or '中级免费题库' in s or s in ('扫码免费领取', 'C]'):
+        return True
     # OCR 页（经济法第 10 页）混入的扫描噪声：「5斯尔教育」「SINCERE EDú」「J」「⑥」（只认确定的噪声串，避免误删正文单字符）
     if 'SINCERE' in s.upper() or s.startswith('5斯尔教育') or s in ('J', '⑥'):
         return True
     return re.fullmatch(r'·\s*\d+\s*·', s) is not None
 
 
+_ORDERED_LAYOUT_CACHE = {}
+
+
+def is_ordered_layout(doc) -> bool:
+    """2026 中级《只做好题》新排版：正文里夹着独立文本框（顶部溢出框），PDF 内容流顺序与
+    视觉顺序不一致（题号 8.12/14.12 等会排到整页最后），需要按坐标(y,x)重排每一页。
+    用书里的专属广告行自动识别；旧排版（注会 6 科）不走此分支，保证解析结果 0 变化。"""
+    key = id(doc)
+    try:
+        cached = getattr(doc, '_ordered_layout', None)
+        if cached is not None:
+            return cached
+    except Exception:
+        pass
+    if key in _ORDERED_LAYOUT_CACHE:
+        return _ORDERED_LAYOUT_CACHE[key]
+    flag = False
+    try:
+        for i in range(min(doc.page_count, 12)):
+            t = doc[i].get_text('text') or ''
+            if '购买最新网课请加微信号' in t or '扫码免费领取' in t or '中级学习计划表' in t:
+                flag = True
+                break
+    except Exception:
+        flag = False
+    try:
+        doc._ordered_layout = flag
+    except Exception:
+        _ORDERED_LAYOUT_CACHE[key] = flag
+    return flag
+
+
+def _ordered_page_lines(page, tol: float = 2.5):
+    """按视觉坐标取行（2026 中级新排版专用）：以 span 为单位，按视觉行分组（纵向中心差 ≤ tol pt），
+    行内按 x 从左到右。新排版的重点文字是「双描」的（同一段字画两遍、错开几 pt），
+    这里按几何覆盖 + 行尾/行首重叠去重，还原成没重复的正文。只输出片段（不合并成一行），
+    仍交给原有 parse_questions / parse_details 的 join_text 合并。"""
+    d = page.get_text('dict')
+    spans = []
+    for b in d.get('blocks', []):
+        if b.get('type') != 0:
+            continue
+        for l in b.get('lines', []):
+            for sp in l.get('spans', []):
+                txt = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', sp.get('text', '')).strip()
+                if not txt:
+                    continue
+                x0, y0, x1, y1 = sp['bbox']
+                yc = (y0 + y1) / 2
+                if yc <= 34:
+                    # 页眉带（页面最顶部 y≤34pt）：全册审计确认只有网课广告行 + 书眉
+                    # （「第一章|总论」「只做好题·经济法答案册」等，重点字双描后按可见性碎片散开，
+                    # 会混成「只·经题」粘到上一题末尾），正文从 y≈54 才开始，整带丢弃。
+                    continue
+                if x1 <= x0:
+                    x1 = x0 + len(txt) * 1.0
+                spans.append((yc, x0, x1, txt))
+    if not spans:
+        return []
+    spans.sort(key=lambda it: (it[0], it[1]))
+    groups = []
+    for yc, x0, x1, txt in spans:
+        if groups and abs(yc - groups[-1][0]) <= tol:
+            groups[-1][1].append((x0, x1, txt))
+        else:
+            groups.append([yc, [(x0, x1, txt)]])
+
+    out = []
+    for _, g in groups:
+        g.sort(key=lambda it: (it[0], it[1]))
+        if any(re.search(r'网课请加微信|扫码免费领取|中级学习计划表|中级免费题库', t) for _, _, t in g):
+            continue  # 整行页脚/页眉广告（含被拆成「C]」「0」「新网课请加微信号…」的碎片）
+        kept = []  # (x0, x1)
+        acc = ''
+        for x0, x1, txt in g:
+            w = max(1.0, x1 - x0)
+            ratio = 0.0
+            for kx0, kx1 in kept:
+                ov = min(x1, kx1) - max(x0, kx0)
+                if ov > 0:
+                    ratio = max(ratio, ov / w)
+            if ratio >= 0.7:
+                continue  # 双描的同一段字：整段跳过
+            if kept and 0.15 <= ratio:
+                # 错位双描：与已保留文字只在尾部重叠，去掉重复前缀
+                # （重叠 3 字也要剥：如「20年」在下一段开头重画一次）
+                kmax = min(len(acc), len(txt))
+                k = kmax
+                while k >= 3 and not acc.endswith(txt[:k]):
+                    k -= 1
+                if k >= 3 and (k == len(txt) or k <= len(txt) - 1):
+                    txt = txt[k:]
+                    if not txt:
+                        continue
+            kept.append((x0, x1))
+            out.append(txt)
+            acc = join_text(acc, txt)
+    return out
+
+
 def raw_lines(doc, p: int):
+    if is_ordered_layout(doc):
+        return _ordered_page_lines(doc[p])
     return [l.strip() for l in doc[p].get_text('text').splitlines() if l.strip()]
 
 
@@ -178,6 +289,8 @@ def find_q_chapters(doc):
             if num == 0:
                 continue
             rest = ls[idx + 1:idx + 5]
+            if rest and rest[0] in ('|', '｜'):
+                continue
             j = next((k for k, x in enumerate(rest) if sec_kind(x)), None)
             if j is None:
                 # 有的章（如「第九章 综合题演练」）没有题型分节，章标题后紧跟本章题号 N.1 直接开题
@@ -301,22 +414,95 @@ def append_subjective(text: str, line: str) -> str:
     return join_text(text, line)
 
 
-def clean_lines(doc, start: int, end: int):
+def _strip_page_header(ls, chapter):
+    """新排版页眉常被拆成多行且被列宽截断（「第六章」/「|」/「长期股权投资和合营安排」，
+    或「第十一」/「借款费用」/「|」/「答案与解析」，甚至「十」/「资产负」/「|」/「答案与解析」）。
+    在页首识别一整段页眉碎片（必须含强线索：竖线 / 答案与解析 / 第X章…），整段丢掉，
+    避免混进题干/解析；没有强线索则原样返回，避免误删正文表格首格。"""
+    if not chapter:
+        return ls
+    compact = re.sub(r'\s+', '', chapter.get('title') or '')
+    num = chapter.get('num')
+    token = f"第{int_to_cn(num)}章" if num else ''
+
+    def classify(s):
+        if is_furniture(s):
+            return 'weak'
+        if '|' in s or '｜' in s:
+            return 'strong'
+        if RUN_HDR_RE.match(s):
+            return 'strong'
+        c0 = re.sub(r'[\s\u3000]+', '', s)
+        if not c0:
+            return None
+        if c0 in ('答案与解析', '答案与', '解析', '续表'):
+            return 'strong'
+        if '答案与' in c0 and len(c0) <= 12:
+            return 'strong'
+        if token:
+            if c0.startswith(token):
+                rest = c0[len(token):]
+                if not rest or (compact and len(rest) <= len(compact) + 2 and all(ch in compact for ch in rest)):
+                    return 'strong'
+                return None
+            if len(c0) <= len(token) and c0 in token:  # 被截断的章号：十 / 第三 / 第十一 / 第十三
+                return 'weak'
+        if compact and len(c0) <= len(compact) + 2 and all(ch in compact for ch in c0):
+            return 'weak'
+        return None
+
+    i = 0
+    strong = False
+    while i < len(ls) and i < 14:
+        cls = classify(ls[i])
+        if cls is None:
+            break
+        if cls == 'strong':
+            strong = True
+        i += 1
+    return ls[i:] if strong else ls
+
+
+def _merge_badge_lines(ls):
+    """2026 新排版把「做新变」栏目标徽拆成两行 span（做 / 新变），合回一行标记。"""
+    out, i = [], 0
+    while i < len(ls):
+        if (ls[i].strip() == '做' and i + 2 < len(ls) and ls[i + 1].strip() == '新变'
+                and sec_kind(ls[i + 2])):
+            out.append('做新变')
+            i += 2
+        else:
+            out.append(ls[i])
+            i += 1
+    return out
+
+
+def clean_lines(doc, start: int, end: int, chapter=None):
     out = []
+    ordered = is_ordered_layout(doc)
     for p in range(start - 1, end):
-        for s in raw_lines(doc, p):
+        ls = raw_lines(doc, p)
+        if ordered:
+            ls = _strip_page_header(ls, chapter)
+            ls = _merge_badge_lines(ls)
+        for s in ls:
             if is_furniture(s) or RUN_HDR_RE.match(s):
                 continue
             if '答案与解析' in s and ('|' in s or '｜' in s):
                 continue
-            if s in ('做新变', '续表', '答案与解析', '精准答疑'):
+            if s == '做新变':
+                if ordered:
+                    # 新排版保留标记行：parse_questions 跳过它，parse_details 用它截断紧跟在后的「速查答案表」
+                    out.append((p + 1, s))
+                continue
+            if s in ('续表', '答案与解析', '精准答疑'):
                 continue
             out.append((p + 1, s))
     return out
 
 
 def parse_questions(doc, ch):
-    lines = clean_lines(doc, ch['page'], ch['end'])
+    lines = clean_lines(doc, ch['page'], ch['end'], ch)
     first_sec = next((i for i, (_, s) in enumerate(lines) if sec_kind(s)), 0)
     lines = lines[first_sec:]
     has_sections = any(sec_kind(s) for _, s in lines)
@@ -331,7 +517,10 @@ def parse_questions(doc, ch):
             qs.append(cur)
             cur = None
 
+    ordered = is_ordered_layout(doc)
     for page, s in lines:
+        if ordered and s == '做新变':
+            continue
         sk = sec_kind(s)
         if sk:
             finalize()
@@ -341,7 +530,7 @@ def parse_questions(doc, ch):
             kind = 'comprehensive'  # 整章没有题型分节（如「综合题演练」）→ 直接按主观综合题解析
         if kind is None or kind == 'other':
             continue
-        m = QNUM_RE.match(s)
+        m = (QNUM_RE_WIDE if is_ordered_layout(doc) else QNUM_RE).match(s)
         if m and int(m.group(1)) == ch['num']:
             qno = int(m.group(2))
             if qno == last_no + 1:
@@ -376,6 +565,10 @@ def parse_questions(doc, ch):
             cur['stem'] = append_subjective(cur['stem'], s)
         cur['page_end'] = page
     finalize()
+    for q in qs:
+        if q['kind'] == 'true_false':
+            # 判断题的「（　　）」作答括号可能单占一行或跟在句尾，从题干末尾去掉
+            q['stem'] = re.sub(r'[\s\u3000]*[（(][\s\u3000\u2003\u2005]*[）)]\s*$', '', q['stem']).strip()
     return qs
 
 
@@ -401,8 +594,10 @@ def kind_summary(counts: dict) -> str:
 
 def parse_details(doc, ch):
     """返回 keys, details, dpages(start), dpend, kinds。"""
-    lines = clean_lines(doc, ch['page'], ch['end'])
+    lines = clean_lines(doc, ch['page'], ch['end'], ch)
     n = len(lines)
+    sub = r'\d{1,3}' if is_ordered_layout(doc) else r'\d{1,2}'
+    qn_re = rf'\d{{1,2}}\.{sub}'
     marks = [i for i, (_, s) in enumerate(lines) if '斯尔解析' in s]
     has_sections = any(sec_kind(s) for _, s in lines)
     sec_at = []
@@ -417,13 +612,13 @@ def parse_details(doc, ch):
     for k, i in enumerate(marks):
         page, s = lines[i]
         no = None
-        m = re.match(r'^(\d{1,2})\.(\d{1,2})\D{0,3}斯尔解析(.*)$', s)
+        m = re.match(rf'^(\d{{1,2}})\.({sub})\D{{0,3}}斯尔解析(.*)$', s)
         if m and int(m.group(1)) == ch['num']:
             no = int(m.group(2))
         else:
             for back in (1, 2):
                 if i - back >= 0:
-                    pm = re.match(r'^(\d{1,2})\.(\d{1,2})\s*$', lines[i - back][1])
+                    pm = re.match(rf'^(\d{{1,2}})\.({sub})\s*$', lines[i - back][1])
                     if pm and int(pm.group(1)) == ch['num']:
                         no = int(pm.group(2))
                         break
@@ -434,15 +629,24 @@ def parse_details(doc, ch):
         last_no = no
         after = s.split('斯尔解析', 1)[1]
         j = marks[k + 1] if k + 1 < len(marks) else n
+        if is_ordered_layout(doc):
+            # 「做新变」栏目标徽之后紧跟该栏的速查答案表（题号 + 答案），不是上一题的解析，从标记处截断
+            for t in range(i + 1, j):
+                if lines[t][1] == '做新变':
+                    j = t
+                    break
         kind = sec_at[i] or ('comprehensive' if not has_sections else 'unknown')
         full_no = f"{ch['num']}.{no}"
         if kind in OBJECTIVE_LETTER_KINDS or kind == 'true_false':
             parts = [after.strip()] if after.strip() else []
             for t in range(i + 1, j):
                 x = lines[t][1]
-                if re.match(r'^\d{1,2}\.\d{1,2}\s*$', x):
-                    continue
-                if re.match(r'^\d{1,2}\.\d{1,2}\D{0,3}斯尔解析', x):
+                if re.fullmatch(rf'\d{{1,2}}\.{sub}', x.strip()):
+                    # 独立数字行：旧排版一律当题号跳过（保持回归一致）；
+                    # 新排版 span 拆分会把公式里的 7.5 等单独成行，只在紧邻下一条「斯尔解析」且章号匹配时才当题号跳过
+                    if (not is_ordered_layout(doc)) or (t == j - 1 and x.strip().startswith(f"{ch['num']}.")):
+                        continue
+                if re.match(rf'^\d{{1,2}}\.{sub}\D{{0,3}}斯尔解析', x):
                     continue
                 if sec_kind(x) or x in ('做新变', '续表'):
                     continue
@@ -468,9 +672,12 @@ def parse_details(doc, ch):
             text = after.strip() if after.strip() else ''
             for t in range(i + 1, j):
                 x = lines[t][1]
-                if re.match(r'^\d{1,2}\.\d{1,2}\s*$', x):
-                    continue
-                if re.match(r'^\d{1,2}\.\d{1,2}\D{0,3}斯尔解析', x):
+                if re.fullmatch(rf'\d{{1,2}}\.{sub}', x.strip()):
+                    # 独立数字行：旧排版一律当题号跳过（保持回归一致）；
+                    # 新排版 span 拆分会把公式里的 7.5 等单独成行，只在紧邻下一条「斯尔解析」且章号匹配时才当题号跳过
+                    if (not is_ordered_layout(doc)) or (t == j - 1 and x.strip().startswith(f"{ch['num']}.")):
+                        continue
+                if re.match(rf'^\d{{1,2}}\.{sub}\D{{0,3}}斯尔解析', x):
                     continue
                 if sec_kind(x):
                     continue
@@ -481,11 +688,488 @@ def parse_details(doc, ch):
         dpages[full_no] = page
         end_page = page
         for t in range(j - 1, i, -1):
-            if lines[t][1] and not re.match(r'^\d{1,2}\.\d{1,2}\s*$', lines[t][1]):
-                end_page = max(page, lines[t][0])
-                break
+            raw_t = lines[t][1]
+            if not raw_t:
+                continue
+            if re.fullmatch(rf'\d{{1,2}}\.{sub}', raw_t.strip()) and (
+                    (not is_ordered_layout(doc)) or (t == j - 1 and raw_t.strip().startswith(f"{ch['num']}."))):
+                continue
+            end_page = max(page, lines[t][0])
+            break
         dpend[full_no] = end_page
     return keys, details, dpages, dpend, kinds
+
+
+# ---------------------------------------------------------------------------
+# 注会《5年真题》《精准冲刺200题》专项解析（按年 / 按模块分章，题号规则与《只做好题》不同）
+# ---------------------------------------------------------------------------
+EXAM_SEC_NAMES = {
+    '单项选择题': 'single_choice', '多项选择题': 'multiple_choice', '判断题': 'true_false',
+    '计算分析题': 'calculation', '综合题': 'comprehensive', '简答题': 'short_answer',
+    '案例分析题': 'comprehensive', '计算问答题': 'calculation',
+}
+EXAM_SEC_RE = re.compile(r'^\s*[一二三四五六七八九十]+\s*[、.．]\s*(单项选择题|多项选择题|判断题|计算分析题|综合题|简答题|案例分析题|计算问答题)')
+EXAM_AD_KW = ('更多精品网课', 'KS100211', '新浪微博', '斯尔教育微信', '扫码免费领取', '注会学习计划表', '注会免费题库',
+              '背记重点', '扫码全知道', '正面提问', '反面背记', '填空练习', '实时纠错', '扫码示例')
+EXAM_YEAR_RE = re.compile(r'(20\d\d)\s*年\s*[·.．]?\s*会计')
+MODULE_RE = re.compile(r'第([一二三四五])模块')
+MODULE_NAME_RE = re.compile(r'第([一二三四五])模块[\s|｜\u2003\u2002]*([\u4e00-\u9fff]{2,10})')
+
+
+def _exam_skip_line(s: str) -> bool:
+    t = s.strip()
+    if not t:
+        return True
+    if is_furniture(t) or any(k in t for k in EXAM_AD_KW):
+        return True
+    if '题目册' in t and len(t) <= 20:
+        return True
+    if '答案与解析' in t and len(t) <= 30:
+        return True
+    if EXAM_YEAR_RE.search(t):
+        return True
+    if '真题试卷' in t and len(t) <= 30:
+        return True
+    if MODULE_RE.search(t) and len(t) <= 40:
+        return True
+    if t.startswith('精准冲刺200'):
+        return True
+    return False
+
+
+def _bbox_cov(b, a) -> float:
+    x0, y0, x1, y1 = b
+    ax0, ay0, ax1, ay1 = a
+    w = min(x1, ax1) - max(x0, ax0)
+    h = min(y1, ay1) - max(y0, ay0)
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / max(1.0, (x1 - x0) * (y1 - y0))
+
+
+def _exam_page_lines(doc, p: int, footer_band: bool = False):
+    """按 PDF 内容流顺序取行（保留 span 内空白：答案字母与解析同行时靠空白识别；
+    同一段文字被画两遍（整行/重点字双描）时按 span 几何覆盖去重）。
+    《5年真题》：题目册为大幅面拼版（1190×808，每页左右两书页）、答案册为普通页，
+    两者的页脚带（y≥H-55）都只有页码数字/网课广告/背记卡推广，整带丢弃（footer_band=True）。"""
+    page = doc[p]
+    h, w = page.rect.height, page.rect.width
+    spread = w > 900
+    d = page.get_text('dict')
+    seen = []
+    out = []
+    for b in d.get('blocks', []):
+        if b.get('type') != 0:
+            continue
+        for l in b.get('lines', []):
+            if (spread or footer_band) and l['bbox'][1] >= h - 55:
+                continue
+            parts = []
+            for sp in l.get('spans', []):
+                txt = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', sp.get('text', ''))
+                if not txt.strip():
+                    continue
+                bb = tuple(sp['bbox'])
+                if any(_bbox_cov(bb, s) >= 0.6 for s in seen):
+                    continue
+                seen.append(bb)
+                parts.append(txt)
+            if parts:
+                line = ''.join(parts).strip()
+                if line:
+                    out.append(line)
+    return out
+
+
+def _exam_parse_q_past(q_doc):
+    """《5年真题》题目册：按页眉年份分章（2021–2025），每个题型内题号从 1 重新编号。"""
+    chapters = {}
+    cur_year = None
+    sec = None
+    cur = None
+    expected = 0
+
+    def close():
+        nonlocal cur
+        if cur is not None:
+            chapters.setdefault(cur['_year'], []).append(cur)
+            cur = None
+
+    for p in range(q_doc.page_count):
+        raw = _exam_page_lines(q_doc, p, footer_band=True)
+        for s in raw[:3]:
+            m = EXAM_YEAR_RE.search(s)
+            if m:
+                cur_year = int(m.group(1))
+                break
+        for s in raw:
+            if _exam_skip_line(s):
+                continue
+            sm = EXAM_SEC_RE.match(s)
+            if sm:
+                close()
+                sec = EXAM_SEC_NAMES.get(sm.group(1))
+                expected = 0
+                continue
+            if sec is None:
+                continue
+            m = re.match(r'^(\d{1,2})\s*[.．]\s*(.*)$', s)
+            if m and int(m.group(1)) == expected + 1:
+                close()
+                expected = int(m.group(1))
+                cur = {'_year': cur_year, 'kind': sec, 'qno': expected, 'stem': norm(m.group(2)),
+                       'options': [], 'page_start': p + 1, 'page_end': p + 1}
+                continue
+            if cur is None:
+                continue
+            cur['page_end'] = p + 1
+            if sec in OBJECTIVE_LETTER_KINDS:
+                segs = split_option_line(s) if len(cur['options']) < 4 else None
+                if segs and segs[0][0] == 'ABCD'[len(cur['options'])]:
+                    for letter, text in segs:
+                        if len(cur['options']) < 4:
+                            cur['options'].append({'key': letter, 'text': norm(text)})
+                    continue
+                if cur['options']:
+                    cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
+                else:
+                    cur['stem'] = join_text(cur['stem'], norm(s)) if cur['stem'] else norm(s)
+            else:
+                cur['stem'] = append_subjective(cur['stem'], s) if cur['stem'] else norm(s)
+    close()
+    return chapters
+
+
+def _exam_parse_a_past(a_doc):
+    """《5年真题》答案册：按页眉年份分章；解析以「斯尔解析」（选择题）或「答案与采分点」（主观题）起头。"""
+    years = {}
+    cur_year = None
+    sec = None
+    cur = None
+    last_no = 0
+    pending_no = None
+
+    def close():
+        nonlocal cur
+        if cur is not None:
+            years.setdefault(cur['_year'], []).append(cur)
+            cur = None
+
+    def start_item(page, kind, qno, key=None, expl=''):
+        nonlocal cur, last_no
+        close()
+        cur = {'_year': cur_year, 'kind': kind, 'qno': qno, 'key': key, 'expl': expl,
+               'page_start': page, 'page_end': page}
+        last_no = qno
+
+    for p in range(a_doc.page_count):
+        raw = _exam_page_lines(a_doc, p, footer_band=True)
+        for s in raw[:3]:
+            m = EXAM_YEAR_RE.search(s)
+            if m:
+                cur_year = int(m.group(1))
+                break
+        for s in raw:
+            if _exam_skip_line(s):
+                continue
+            sm = EXAM_SEC_RE.match(s)
+            if sm:
+                close()
+                sec = EXAM_SEC_NAMES.get(sm.group(1))
+                last_no = 0
+                pending_no = None
+                continue
+            if sec is None:
+                continue
+            mn = re.fullmatch(r'(\d{1,2})\s*[.．]', s)
+            if mn:
+                pending_no = int(mn.group(1))
+                continue
+            if '斯尔解析' in s:
+                qno = pending_no if pending_no is not None else last_no + 1
+                pending_no = None
+                after = s.split('斯尔解析', 1)[1].strip()
+                key = None
+                if sec in OBJECTIVE_LETTER_KINDS:
+                    km = re.match(r'^([A-D]{1,4})(?![A-Za-z])\s*(.*)$', after)
+                    if km:
+                        key = km.group(1)
+                        after = km.group(2)
+                start_item(p + 1, sec, qno, key=key, expl=after)
+                continue
+            if s.replace(' ', '') == '答案与采分点':
+                start_item(p + 1, sec, last_no + 1)
+                continue
+            if cur is None:
+                continue
+            cur['page_end'] = p + 1
+            if cur['kind'] in OBJECTIVE_LETTER_KINDS:
+                if cur['key'] is None:
+                    km = re.match(r'^([A-D](?:\s*[A-D]){0,3})(?!\S)(.*)$', s)
+                    if km:
+                        cur['key'] = re.sub(r'\s+', '', km.group(1))
+                        rest = km.group(2).strip()
+                        if rest:
+                            cur['expl'] = join_text(cur['expl'], rest) if cur['expl'] else rest
+                        continue
+                cur['expl'] = join_text(cur['expl'], s) if cur['expl'] else s
+            else:
+                cur['expl'] = append_subjective(cur['expl'], s) if cur['expl'] else s
+    close()
+    return years
+
+
+def _exam_parse_q_200(q_doc):
+    """《精准冲刺200题》题目册：按模块分章，全书题号 1–200 连续（题号单独成行）。返回 (按模块题目, 模块名)。"""
+    chapters = {}
+    mod_names = {}
+    cur_mod = None
+    sec = None
+    cur = None
+    expected = 0
+
+    def close():
+        nonlocal cur
+        if cur is not None:
+            chapters.setdefault(cur['_mod'], []).append(cur)
+            cur = None
+
+    for p in range(q_doc.page_count):
+        raw = _exam_page_lines(q_doc, p)
+        for s in raw:
+            mm = MODULE_RE.search(s)
+            if mm:
+                cur_mod = cn_to_int(mm.group(1))
+                nm = MODULE_NAME_RE.search(s)
+                if nm and cur_mod not in mod_names:
+                    mod_names[cur_mod] = nm.group(2)
+                continue
+            if _exam_skip_line(s):
+                continue
+            sm = EXAM_SEC_RE.match(s)
+            if sm:
+                close()
+                sec = EXAM_SEC_NAMES.get(sm.group(1))
+                continue
+            if sec is None:
+                continue
+            if re.fullmatch(r'\d{1,3}', s):
+                n = int(s)
+                if n == expected + 1:
+                    close()
+                    expected = n
+                    cur = {'_mod': cur_mod, 'qno': n, 'kind': sec, 'stem': '', 'options': [],
+                           'page_start': p + 1, 'page_end': p + 1}
+                    continue
+            if cur is None:
+                continue
+            cur['page_end'] = p + 1
+            if sec in OBJECTIVE_LETTER_KINDS:
+                segs = split_option_line(s) if len(cur['options']) < 4 else None
+                if segs and segs[0][0] == 'ABCD'[len(cur['options'])]:
+                    for letter, text in segs:
+                        if len(cur['options']) < 4:
+                            cur['options'].append({'key': letter, 'text': norm(text)})
+                    continue
+                if cur['options']:
+                    cur['options'][-1]['text'] = join_text(cur['options'][-1]['text'], norm(s))
+                else:
+                    cur['stem'] = join_text(cur['stem'], norm(s)) if cur['stem'] else norm(s)
+            else:
+                cur['stem'] = append_subjective(cur['stem'], s) if cur['stem'] else norm(s)
+    close()
+    return chapters, mod_names
+
+
+def _exam_parse_a_200(a_doc):
+    """《精准冲刺200题》答案册：按模块分章；题号单独成行，随后「斯尔解析」+ 答案字母行（可带前导空白/字母间空格）。"""
+    chapters = {}
+    cur_mod = None
+    sec = None
+    cur = None
+    pending_no = None
+
+    def close():
+        nonlocal cur
+        if cur is not None:
+            chapters.setdefault(cur['_mod'], []).append(cur)
+            cur = None
+
+    for p in range(a_doc.page_count):
+        raw = _exam_page_lines(a_doc, p)
+        for s in raw:
+            mm = MODULE_RE.search(s)
+            if mm:
+                cur_mod = cn_to_int(mm.group(1))
+                continue
+            if _exam_skip_line(s):
+                continue
+            sm = EXAM_SEC_RE.match(s)
+            if sm:
+                close()
+                sec = EXAM_SEC_NAMES.get(sm.group(1))
+                pending_no = None
+                continue
+            if sec is None:
+                continue
+            if re.fullmatch(r'\d{1,3}', s):
+                pending_no = int(s)
+                continue
+            if '斯尔解析' in s:
+                if pending_no is None:
+                    raise ValueError(f"《精准冲刺200题》答案册第 {p + 1} 页「斯尔解析」前缺少题号：{s[:40]!r}")
+                after = s.split('斯尔解析', 1)[1].strip()
+                key = None
+                if sec in OBJECTIVE_LETTER_KINDS:
+                    km = re.match(r'^([A-D]{1,4})(?![A-Za-z])\s*(.*)$', after)
+                    if km:
+                        key = km.group(1)
+                        after = km.group(2)
+                close()
+                cur = {'_mod': cur_mod, 'kind': sec, 'qno': pending_no, 'key': key, 'expl': after,
+                       'page_start': p + 1, 'page_end': p + 1}
+                pending_no = None
+                continue
+            if cur is None:
+                continue
+            cur['page_end'] = p + 1
+            if cur['kind'] in OBJECTIVE_LETTER_KINDS:
+                if cur['key'] is None:
+                    km = re.match(r'^([A-D](?:\s*[A-D]){0,3})(?!\S)(.*)$', s)
+                    if km:
+                        cur['key'] = re.sub(r'\s+', '', km.group(1))
+                        rest = km.group(2).strip()
+                        if rest:
+                            cur['expl'] = join_text(cur['expl'], rest) if cur['expl'] else rest
+                        continue
+                cur['expl'] = join_text(cur['expl'], s) if cur['expl'] else s
+            else:
+                cur['expl'] = append_subjective(cur['expl'], s) if cur['expl'] else s
+    close()
+    return chapters
+
+
+def detect_special_style(q_doc, a_doc):
+    """识别注会专项书型：'past'=《5年真题》（按年分章）、'sprint200'=《精准冲刺200题》（按模块分章）。"""
+    try:
+        qt = '\n'.join((q_doc[i].get_text('text') or '') for i in range(min(q_doc.page_count, 40)))
+        at = '\n'.join((a_doc[i].get_text('text') or '') for i in range(min(a_doc.page_count, 6)))
+    except Exception:
+        return None
+    if '精准冲刺200' in qt or '精准冲刺200' in at:
+        return 'sprint200'
+    if ('真题试卷' in qt or '5年真题' in qt or '5 年真题' in qt) and EXAM_YEAR_RE.search(qt):
+        return 'past'
+    return None
+
+
+def _extract_special_past(q_doc, a_doc):
+    qch = _exam_parse_q_past(q_doc)
+    ach = _exam_parse_a_past(a_doc)
+    if not qch:
+        raise ValueError('《5年真题》题目册未解析出任何年份的试题')
+    if sorted(qch) != sorted(ach):
+        raise ValueError(f'《5年真题》题目册年份 {sorted(qch)} 与答案册年份 {sorted(ach)} 不一致')
+    book = []
+    for ch_idx, year in enumerate(sorted(qch)):
+        qs, as_ = qch[year], ach[year]
+        if not as_:
+            raise ValueError(f'《5年真题》{year} 年答案册未解析出答案与解析')
+        if len(qs) != len(as_):
+            raise ValueError(f'《5年真题》{year} 年题目册 {len(qs)} 题与答案册 {len(as_)} 题数量不一致')
+        keys, details, dpages, dpend, kinds = {}, {}, {}, {}, {}
+        qlist = []
+        for i, (q, a) in enumerate(zip(qs, as_), 1):
+            if q['kind'] != a['kind'] or q['qno'] != a['qno']:
+                raise ValueError(f"《5年真题》{year} 年第 {i} 题题目册（{q['kind']}/{q['qno']}）与答案册（{a['kind']}/{a['qno']}）不一致")
+            no = str(i)  # 每套试卷内连续编号（单选 1–13 → 多选 14–25 → 计算 26–27 → 综合 28–29）
+            keys[no] = a['key']
+            details[no] = norm(a['expl'])
+            dpages[no] = a['page_start']
+            dpend[no] = a['page_end']
+            kinds[no] = a['kind']
+            qlist.append({'no': no, 'kind': q['kind'], 'stem': norm(q['stem']), 'options': q['options'],
+                          'page_start': q['page_start'], 'page_end': q['page_end']})
+        out_qs = _validate_and_build(qlist, keys, details, dpages, dpend, kinds, ch_idx + 1,
+                                     min(x['page_start'] for x in as_))
+        book.append({
+            'num': ch_idx + 1,
+            'title': f'{year}年真题试卷',
+            'page_start': min(x['page_start'] for x in qs),
+            'page_end': max(x['page_end'] for x in qs),
+            'answer_page_start': min(x['page_start'] for x in as_),
+            'answer_page_end': max(x['page_end'] for x in as_),
+            'questions': out_qs,
+        })
+    return book
+
+
+def _extract_special_200(q_doc, a_doc):
+    qch, q_names = _exam_parse_q_200(q_doc)
+    ach = _exam_parse_a_200(a_doc)
+    if not qch:
+        raise ValueError('《精准冲刺200题》题目册未解析出任何模块的试题')
+    if sorted(qch) != sorted(ach):
+        raise ValueError(f'《精准冲刺200题》题目册模块 {sorted(qch)} 与答案册模块 {sorted(ach)} 不一致')
+    book = []
+    all_nos = []
+    for ch_idx, mod in enumerate(sorted(qch)):
+        qs, as_ = qch[mod], ach[mod]
+        if not as_:
+            raise ValueError(f'《精准冲刺200题》第{int_to_cn(mod)}模块答案册未解析出答案与解析')
+        if len(qs) != len(as_):
+            raise ValueError(f'《精准冲刺200题》第{int_to_cn(mod)}模块题目册 {len(qs)} 题与答案册 {len(as_)} 题数量不一致')
+        keys, details, dpages, dpend, kinds = {}, {}, {}, {}, {}
+        qlist = []
+        for i, (q, a) in enumerate(zip(qs, as_), 1):
+            if q['kind'] != a['kind'] or q['qno'] != a['qno']:
+                raise ValueError(f"《精准冲刺200题》第 {q['qno']} 题题目册（{q['kind']}/{q['qno']}）与答案册（{a['kind']}/{a['qno']}）不一致")
+            no = str(q['qno'])
+            all_nos.append(q['qno'])
+            keys[no] = a['key']
+            details[no] = norm(a['expl'])
+            dpages[no] = a['page_start']
+            dpend[no] = a['page_end']
+            kinds[no] = a['kind']
+            qlist.append({'no': no, 'kind': q['kind'], 'stem': norm(q['stem']), 'options': q['options'],
+                          'page_start': q['page_start'], 'page_end': q['page_end']})
+        out_qs = _validate_and_build(qlist, keys, details, dpages, dpend, kinds, ch_idx + 1,
+                                     min(x['page_start'] for x in as_))
+        name = q_names.get(mod, '')
+        book.append({
+            'num': ch_idx + 1,
+            'title': f'第{int_to_cn(mod)}模块 {name}'.strip(),
+            'page_start': min(x['page_start'] for x in qs),
+            'page_end': max(x['page_end'] for x in qs),
+            'answer_page_start': min(x['page_start'] for x in as_),
+            'answer_page_end': max(x['page_end'] for x in as_),
+            'questions': out_qs,
+        })
+    if all_nos != list(range(1, len(all_nos) + 1)):
+        raise ValueError(f'《精准冲刺200题》全书题号不连续：{all_nos[:10]}…{all_nos[-5:]}')
+    return book
+
+
+def special_book_chapters(q_doc, a_doc):
+    """收件箱流程用：识别专项书型并返回章节列表（年 / 模块）；非专项书返回 []。"""
+    style = detect_special_style(q_doc, a_doc)
+    if style == 'past':
+        qch = _exam_parse_q_past(q_doc)
+        out = []
+        for i, year in enumerate(sorted(qch)):
+            qs = qch[year]
+            out.append({'num': i + 1, 'title': f'{year}年真题试卷',
+                        'page': min(x['page_start'] for x in qs), 'end': max(x['page_end'] for x in qs)})
+        return out
+    if style == 'sprint200':
+        qch, names = _exam_parse_q_200(q_doc)
+        out = []
+        for i, mod in enumerate(sorted(qch)):
+            qs = qch[mod]
+            out.append({'num': i + 1, 'title': f'第{int_to_cn(mod)}模块 {names.get(mod, "")}'.strip(),
+                        'page': min(x['page_start'] for x in qs), 'end': max(x['page_end'] for x in qs)})
+        return out
+    return []
 
 
 def _validate_and_build(qs, keys, details, dpages, dpend, kinds, ch_num, answer_fallback):
@@ -547,6 +1231,13 @@ def extract_book(question_pdf: Path, answer_pdf: Path):
     q_doc = fitz.open(str(question_pdf))
     a_doc = fitz.open(str(answer_pdf))
     q_chapters = find_q_chapters(q_doc)
+    if not q_chapters:
+        # 非《只做好题》章体例：注会《5年真题》（按年）、《精准冲刺200题》（按模块）
+        style = detect_special_style(q_doc, a_doc)
+        if style == 'past':
+            return _extract_special_past(q_doc, a_doc)
+        if style == 'sprint200':
+            return _extract_special_200(q_doc, a_doc)
     a_chapters = find_a_chapters(a_doc)
     if [c['num'] for c in q_chapters] != list(range(1, len(q_chapters) + 1)):
         raise ValueError(f"题目册章节定位异常：{[c['num'] for c in q_chapters]}")
@@ -576,6 +1267,8 @@ def extract_single_chapter(question_doc, answer_doc, target_num, target_title):
     q_chs = find_q_chapters(question_doc)
     a_chs = find_a_chapters(answer_doc)
     if not q_chs:
+        if detect_special_style(question_doc, answer_doc):
+            raise ValueError("该 PDF 是注会专项书型（《5年真题》/《精准冲刺200题》）：只支持在目标章节为「整本上传（待解析）」且该科目下还没有题目时按整本自动入库")
         raise ValueError("题目 PDF 中未识别到章节标题（需要斯尔《只做好题》排版：章标题 + 题型分节）")
     if not a_chs:
         raise ValueError("答案 PDF 中未识别到答案章节（需要斯尔《只做好题》排版）")
@@ -1054,6 +1747,9 @@ def process_inbox_upload(conn: sqlite3.Connection, data_root: Path, upload_id: s
     except Exception as e:
         raise ValueError(f"无法打开上传的文件（PDF 或 Word 转出的 PDF）：{e}")
     q_chapters = find_q_chapters(q_doc)
+    if not q_chapters:
+        # 注会专项书型（《5年真题》按年、《精准冲刺200题》按模块）也按多章整本入库处理
+        q_chapters = special_book_chapters(q_doc, a_doc)
     if target_num is None and len(q_chapters) > 1:
         # 整本上传到占位章节：仅当目标科目下还没有任何题目时才自动按整书入库（防止误覆盖已有题库）
         existing_q = conn.execute(
